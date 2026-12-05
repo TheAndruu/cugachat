@@ -120,6 +120,7 @@ export interface AdminModel {
   output_cents_per_mtok: number;
   discount: number;
   cached_input_cents_per_mtok: number;
+  provider_configured: boolean;
   flag: string;
   synced_at: number;
 }
@@ -158,4 +159,14 @@ export interface EngineStats {
 export interface SearchStats {
   engines: EngineStats[];
   metrics_available: boolean;
+}
+
+export interface ProviderStatus {
+  id: string;
+  name: string;
+  key_help: string;
+  zdr_note: string;
+  configured: boolean;
+  last4?: string;
+  updated_at?: number;
 }

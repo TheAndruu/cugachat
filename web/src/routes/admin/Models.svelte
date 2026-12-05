@@ -3,19 +3,13 @@
   import Toggle from '../../components/Toggle.svelte';
   import { api } from '../../lib/api';
   import { app } from '../../lib/app.svelte';
-  import type { AdminModel, SystemSettings } from '../../lib/types';
+  import type { AdminModel, ProviderStatus, SystemSettings } from '../../lib/types';
 
-  interface ProviderInfo {
-    configured: boolean;
-    last4?: string;
-    updated_at?: number;
-  }
-
-  let provider = $state<ProviderInfo | null>(null);
+  let providers = $state<ProviderStatus[] | null>(null);
   let models = $state<AdminModel[]>([]);
   let settings = $state<SystemSettings | null>(null);
-  let keyInput = $state('');
-  let editingKey = $state(false);
+  let keyInputs = $state<Record<string, string>>({});
+  let editingKey = $state<Record<string, boolean>>({});
   let syncing = $state(false);
   let filter = $state('');
   let show = $state<'enabled' | 'zdr' | 'zdr-all' | 'all'>('zdr');
@@ -34,11 +28,32 @@
   const enabledModels = $derived(models.filter((m) => m.enabled));
   const flagged = $derived(models.filter((m) => m.flag && !m.enabled));
   const deprecatedInUse = $derived(models.filter((m) => m.enabled && m.deprecated));
+  const missingKey = $derived(models.filter((m) => m.enabled && !m.provider_configured));
+  const anyConfigured = $derived(!!providers?.some((p) => p.configured));
+  // Providers being set up in this visit (key card open, no key saved yet).
+  let adding = $state<string[]>([]);
+  let addMenu = $state(false);
+  // Cards show only providers with a key (or being added); the rest wait in "Add provider".
+  const shownProviders = $derived((providers ?? []).filter((p) => p.configured || adding.includes(p.id)));
+  const addable = $derived((providers ?? []).filter((p) => !p.configured && !adding.includes(p.id)));
+  function startAdding(p: ProviderStatus) {
+    adding = [...adding, p.id];
+    addMenu = false;
+  }
+  function stopAdding(p: ProviderStatus) {
+    adding = adding.filter((id) => id !== p.id);
+    keyInputs[p.id] = '';
+  }
+  // Only label models with their provider once there's more than one to tell apart.
+  const multiProvider = $derived((providers?.length ?? 0) > 1);
+  function providerName(id: string) {
+    return providers?.find((p) => p.id === id)?.name ?? id;
+  }
 
   async function load() {
     try {
-      [provider, models, settings] = await Promise.all([
-        api.get<ProviderInfo>('/api/admin/provider'),
+      [providers, models, settings] = await Promise.all([
+        api.get<ProviderStatus[]>('/api/admin/providers'),
         api.get<AdminModel[]>('/api/admin/models'),
         api.get<SystemSettings>('/api/admin/settings'),
       ]);
@@ -50,33 +65,52 @@
   }
   load();
 
-  async function saveKey(e: SubmitEvent) {
+  function setProvider(p: ProviderStatus) {
+    if (providers) providers = providers.map((x) => (x.id === p.id ? p : x));
+  }
+
+  async function saveKey(e: SubmitEvent, p: ProviderStatus) {
     e.preventDefault();
     try {
-      provider = await api.put<ProviderInfo>('/api/admin/provider', { api_key: keyInput });
-      keyInput = '';
-      editingKey = false;
+      setProvider(await api.put<ProviderStatus>(`/api/admin/providers/${p.id}`, { api_key: keyInputs[p.id] ?? '' }));
+      keyInputs[p.id] = '';
+      editingKey[p.id] = false;
+      adding = adding.filter((id) => id !== p.id);
       app.toast('API key saved (encrypted at rest)');
-      if (models.length === 0) await sync();
+      if (!models.some((m) => m.provider === p.id)) await sync();
+      else {
+        models = await api.get<AdminModel[]>('/api/admin/models');
+        await app.loadBootstrap();
+      }
     } catch (err) {
       app.error(err);
     }
   }
 
-  async function removeKey() {
-    if (!confirm('Remove the DeepInfra key? Chats will stop working until a new key is added.')) return;
-    await api.del('/api/admin/provider').catch((e) => app.error(e));
-    provider = { configured: false };
+  async function removeKey(p: ProviderStatus) {
+    if (!confirm(`Remove the ${p.name} key? Its models are hidden from everyone until a new key is added.`)) return;
+    try {
+      await api.del(`/api/admin/providers/${p.id}`);
+      setProvider({ ...p, configured: false, last4: undefined });
+      models = await api.get<AdminModel[]>('/api/admin/models');
+      await app.loadBootstrap();
+    } catch (e) {
+      app.error(e);
+    }
   }
 
   async function sync() {
     syncing = true;
     try {
-      const r = await api.post<{ total: number; added: number; auto_disabled: string[] }>('/api/admin/models/sync');
+      const r = await api.post<{ total: number; added: number; auto_disabled: string[]; failed: Record<string, string> }>(
+        '/api/admin/models/sync',
+      );
       models = await api.get<AdminModel[]>('/api/admin/models');
+      const failed = Object.entries(r.failed ?? {});
       let msg = `Synced ${r.total} models (${r.added} new).`;
-      if (r.auto_disabled.length) msg += ` Disabled: ${r.auto_disabled.join(', ')}`;
-      app.toast(msg, r.auto_disabled.length ? 'error' : 'info');
+      if (r.auto_disabled.length) msg += ` Disabled: ${r.auto_disabled.join(', ')}.`;
+      for (const [name, err] of failed) msg += ` ${name} failed: ${err}`;
+      app.toast(msg, r.auto_disabled.length || failed.length ? 'error' : 'info');
       await app.loadBootstrap();
     } catch (e) {
       app.error(e);
@@ -125,28 +159,67 @@
 </script>
 
 <div class="flex flex-col gap-4">
-  <section class="card">
-    <div class="mb-2 flex items-center justify-between">
-      <h2 class="font-semibold">DeepInfra</h2>
-      {#if provider?.configured}<span class="badge bg-accent-soft text-ok">connected</span>{/if}
-    </div>
-    {#if provider?.configured && !editingKey}
-      <div class="flex flex-wrap items-center gap-2">
-        <code class="rounded bg-surface-2 px-2 py-1 text-sm">•••• {provider.last4}</code>
-        <div class="flex-1"></div>
-        <button class="btn-outline" onclick={() => (editingKey = true)}>Replace key</button>
-        <button class="btn-ghost text-danger" onclick={removeKey}>Remove</button>
+  <div class="flex flex-col gap-3">
+  <h2 class="font-semibold">Providers</h2>
+  {#if providers && shownProviders.length === 0}
+    <p class="text-sm text-muted">Add a provider and its API key to start offering models.</p>
+  {/if}
+  {#each shownProviders as p (p.id)}
+    <section class="card">
+      <div class="mb-2 flex items-center justify-between">
+        <h2 class="font-semibold">{p.name}</h2>
+        {#if p.configured}<span class="badge bg-accent-soft text-ok">connected</span>{/if}
       </div>
-      <p class="mt-2 text-xs text-muted">The key is encrypted on the server and never sent to browsers.</p>
-    {:else if provider}
-      <form onsubmit={saveKey} class="flex flex-col gap-2 sm:flex-row">
-        <input class="input font-mono" type="password" placeholder="DeepInfra API key" bind:value={keyInput} autocomplete="off" required />
-        <button class="btn-primary shrink-0">Save key</button>
-        {#if editingKey}<button type="button" class="btn-ghost" onclick={() => (editingKey = false)}>Cancel</button>{/if}
-      </form>
-      <p class="mt-2 text-xs text-muted">Create one at deepinfra.com → Dashboard → API keys.</p>
-    {/if}
-  </section>
+      {#if p.configured && !editingKey[p.id]}
+        <div class="flex flex-wrap items-center gap-2">
+          <code class="rounded bg-surface-2 px-2 py-1 text-sm">•••• {p.last4}</code>
+          <div class="flex-1"></div>
+          <button class="btn-outline" onclick={() => (editingKey[p.id] = true)}>Replace key</button>
+          <button class="btn-ghost text-danger" onclick={() => removeKey(p)}>Remove</button>
+        </div>
+        <p class="mt-2 text-xs text-muted">The key is encrypted on the server and never sent to browsers.</p>
+      {:else}
+        <form onsubmit={(e) => saveKey(e, p)} class="flex flex-col gap-2 sm:flex-row">
+          <input
+            class="input font-mono"
+            type="password"
+            placeholder={p.name + ' API key'}
+            bind:value={keyInputs[p.id]}
+            autocomplete="off"
+            required
+          />
+          <button class="btn-primary shrink-0">Save key</button>
+          {#if editingKey[p.id]}<button type="button" class="btn-ghost" onclick={() => (editingKey[p.id] = false)}>Cancel</button>
+          {:else if !p.configured}<button type="button" class="btn-ghost" onclick={() => stopAdding(p)}>Cancel</button>{/if}
+        </form>
+        <p class="mt-2 text-xs text-muted">{p.key_help}</p>
+      {/if}
+    </section>
+  {/each}
+  {#if providers}
+    <div class="relative">
+      <button
+        class="btn-outline"
+        onclick={() => (addMenu = !addMenu)}
+        disabled={addable.length === 0}
+        aria-expanded={addMenu}
+        title={addable.length ? '' : 'All supported providers are set up'}
+      >
+        <span aria-hidden="true">+</span> Add provider
+      </button>
+      {#if addable.length === 0}
+        <span class="ml-2 text-xs text-muted">All supported providers are set up.</span>
+      {/if}
+      {#if addMenu && addable.length}
+        <ul class="absolute z-10 mt-1 min-w-48 rounded-lg border border-line bg-surface p-1 shadow-lg">
+          {#each addable as p (p.id)}
+            <li><button class="w-full rounded px-3 py-2 text-left text-sm hover:bg-surface-2" onclick={() => startAdding(p)}>{p.name}</button></li>
+          {/each}
+        </ul>
+      {/if}
+    </div>
+  {/if}
+  </div>
 
   {#if settings}
     <section class="card flex flex-col gap-4">
@@ -154,8 +227,11 @@
         <div>
           <div class="flex items-center gap-2 font-semibold"><Icon name="shield" size={18} class="text-ok" /> Zero data retention only</div>
           <p class="mt-1 text-sm text-muted">
-            Only models DeepInfra hosts itself with ZDR (prompts are processed in memory and never stored). Partner-served models are hidden.
+            Only models whose provider guarantees zero data retention are offered; others are hidden.
           </p>
+          {#each (providers ?? []).filter((p) => p.configured && p.zdr_note) as p (p.id)}
+            <p class="mt-1 text-xs text-muted">{multiProvider ? p.name + ': ' : ''}{p.zdr_note}</p>
+          {/each}
         </div>
         <Toggle checked={settings.zdr_only} label="ZDR only" onchange={(v) => saveSettings({ zdr_only: v })} />
       </div>
@@ -183,9 +259,19 @@
     <div class="flex items-start gap-2 rounded-xl bg-surface-2 px-4 py-3 text-sm">
       <Icon name="alert" size={18} class="mt-0.5 shrink-0 text-accent" />
       <div>
-        DeepInfra has deprecated:
+        Deprecated by {[...new Set(deprecatedInUse.map((m) => providerName(m.provider)))].join(' and ')}:
         {#each deprecatedInUse as m, i (m.id)}{i ? ', ' : ''}<b>{m.display_name || m.name}</b>{m.replaced_by ? ` (replacement: ${m.replaced_by})` : ''}{/each}.
         Consider enabling the replacement and disabling the old model.
+      </div>
+    </div>
+  {/if}
+
+  {#if missingKey.length}
+    <div class="flex items-start gap-2 rounded-xl bg-surface-2 px-4 py-3 text-sm">
+      <Icon name="alert" size={18} class="mt-0.5 shrink-0 text-accent" />
+      <div>
+        Hidden from everyone until {[...new Set(missingKey.map((m) => providerName(m.provider)))].join(' and ')} has an API key:
+        {#each missingKey as m, i (m.id)}{i ? ', ' : ''}<b>{m.display_name || m.name}</b>{/each}.
       </div>
     </div>
   {/if}
@@ -204,7 +290,9 @@
   <section>
     <div class="mb-3 flex flex-wrap items-center gap-2">
       <h2 class="mr-auto font-semibold">Models <span class="text-sm font-normal text-muted">{enabledModels.length} enabled</span></h2>
-      <button class="btn-outline" onclick={sync} disabled={syncing}><Icon name="refresh" size={16} /> {syncing ? 'Syncing…' : 'Sync from DeepInfra'}</button>
+      <button class="btn-outline" onclick={sync} disabled={syncing || !anyConfigured} title={anyConfigured ? 'Refresh models and prices from every provider with a key' : 'Add an API key first'}>
+        <Icon name="refresh" size={16} /> {syncing ? 'Syncing…' : 'Sync models'}
+      </button>
     </div>
     {#if models.length}
       <div class="mb-3 flex flex-col gap-2 sm:flex-row">
@@ -224,12 +312,14 @@
                 <div class="truncate text-sm font-medium">{m.display_name || m.name.split('/').pop()}</div>
                 <div class="truncate text-xs text-muted">{m.name}</div>
                 <div class="mt-1 flex flex-wrap items-center gap-1">
+                  {#if multiProvider}<span class="badge bg-surface-2 text-muted">{providerName(m.provider)}</span>{/if}
+                  {#if !m.provider_configured}<span class="badge bg-surface-2 text-accent" title="Hidden from users until this provider has an API key">no key</span>{/if}
                   {#if m.zdr}<span class="badge bg-accent-soft text-ok" title="Zero data retention">ZDR</span>{:else}<span class="badge bg-danger-soft text-danger">no ZDR</span>{/if}
                   {#if m.supports_vision}<span class="badge bg-surface-2 text-muted">vision</span>{/if}
                   {#if m.supports_tools}<span class="badge bg-surface-2 text-muted">tools</span>{/if}
                   {#if m.deprecated}<span class="badge bg-surface-2 text-accent">deprecated</span>{/if}
-                  <span class="text-[11px] text-muted">{ctx(m.context_length)} ctx · {#if m.cached_input_cents_per_mtok}{price(m.cached_input_cents_per_mtok)} cached · {/if}{price(m.input_cents_per_mtok)} in / {price(m.output_cents_per_mtok)} out per 1M</span>
-                  {#if m.discount > 0}<span class="badge bg-accent-soft text-ok" title="DeepInfra discount, already included in the prices shown">{Math.round(m.discount * 100)}% off</span>{/if}
+                  <span class="text-[11px] text-muted">{ctx(m.context_length)} ctx · {#if m.cached_input_cents_per_mtok}{price(m.cached_input_cents_per_mtok)} cached{' · '}{/if}{price(m.input_cents_per_mtok)} in / {price(m.output_cents_per_mtok)} out per 1M</span>
+                  {#if m.discount > 0}<span class="badge bg-accent-soft text-ok" title="Provider discount, already included in the prices shown">{Math.round(m.discount * 100)}% off</span>{/if}
                 </div>
               </button>
               <Toggle
@@ -275,7 +365,7 @@
       </ul>
     {:else}
       <p class="rounded-xl border border-dashed border-line p-6 text-center text-sm text-muted">
-        No models yet. Save your API key, then sync.
+        No models yet. Add a provider and its API key above; its models sync automatically.
       </p>
     {/if}
   </section>

@@ -36,7 +36,14 @@ func New(baseURL string) *DeepInfra {
 	}
 }
 
-func (d *DeepInfra) ID() string { return ID }
+func (d *DeepInfra) Info() provider.Info {
+	return provider.Info{
+		ID:      ID,
+		Name:    "DeepInfra",
+		KeyHelp: "Create one at deepinfra.com → Dashboard → API keys.",
+		ZDRNote: "ZDR models are hosted by DeepInfra itself: prompts are processed in memory and never stored. Partner-served models (e.g. Google, Anthropic) are not ZDR.",
+	}
+}
 
 func (d *DeepInfra) ChatStream(ctx context.Context, apiKey string, req provider.ChatRequest, onDelta func(provider.Delta)) (*provider.Result, error) {
 	return d.chat.ChatStream(ctx, apiKey, req, onDelta)

@@ -23,7 +23,7 @@ type Server struct {
 	Store      *store.Store
 	Sessions   *auth.Sessions
 	Chat       *chat.Service
-	Providers  map[string]provider.Provider
+	Providers  *provider.Registry
 	Log        *slog.Logger
 	Static     fs.FS // built web app (may be nil in tests)
 	Version    string
@@ -94,9 +94,9 @@ func (s *Server) Handler() http.Handler {
 	a("PATCH /api/admin/users/{id}", s.adminUpdateUser)
 	a("DELETE /api/admin/users/{id}", s.adminDeleteUser)
 	a("POST /api/admin/users/{id}/reset-password", s.adminResetPassword)
-	a("GET /api/admin/provider", s.adminGetProvider)
-	a("PUT /api/admin/provider", s.adminSetProvider)
-	a("DELETE /api/admin/provider", s.adminDeleteProvider)
+	a("GET /api/admin/providers", s.adminListProviders)
+	a("PUT /api/admin/providers/{id}", s.adminSetProviderKey)
+	a("DELETE /api/admin/providers/{id}", s.adminDeleteProviderKey)
 	a("GET /api/admin/models", s.adminListModels)
 	a("POST /api/admin/models/sync", s.adminSyncModels)
 	a("PATCH /api/admin/models/{id}", s.adminUpdateModel)

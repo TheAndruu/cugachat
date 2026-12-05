@@ -110,8 +110,10 @@ type Model struct {
 	// Prices above are what's charged now, after Discount (fraction off list).
 	Discount                float64 `json:"discount"`
 	CachedInputCentsPerMTok float64 `json:"cached_input_cents_per_mtok"`
-	Flag                    string  `json:"flag"`
-	SyncedAt                int64   `json:"synced_at"`
+	// ProviderConfigured is true when the model's provider has an API key.
+	ProviderConfigured bool   `json:"provider_configured"`
+	Flag               string `json:"flag"`
+	SyncedAt           int64  `json:"synced_at"`
 }
 
 // Label is what users see.
@@ -127,17 +129,18 @@ func (m *Model) Label() string {
 
 // Usable reports whether users may chat with the model under the given policy.
 func (m *Model) Usable(zdrOnly bool) bool {
-	return m.Enabled && m.Available && (m.ZDR || !zdrOnly)
+	return m.Enabled && m.Available && m.ProviderConfigured && (m.ZDR || !zdrOnly)
 }
 
 const modelCols = `id, provider, name, display_name, description, enabled, zdr, available, deprecated, replaced_by,
-	supports_tools, supports_vision, context_length, input_cents_per_mtok, output_cents_per_mtok, discount, cached_input_cents_per_mtok, flag, synced_at`
+	supports_tools, supports_vision, context_length, input_cents_per_mtok, output_cents_per_mtok, discount, cached_input_cents_per_mtok,
+	EXISTS (SELECT 1 FROM providers p WHERE p.id = models.provider AND length(p.api_key_enc) > 0), flag, synced_at`
 
 func scanModel(row interface{ Scan(...any) error }) (*Model, error) {
 	var m Model
 	err := row.Scan(&m.ID, &m.Provider, &m.Name, &m.DisplayName, &m.Description, &m.Enabled, &m.ZDR, &m.Available,
 		&m.Deprecated, &m.ReplacedBy, &m.SupportsTools, &m.SupportsVision, &m.ContextLength, &m.InputCentsPerMTok, &m.OutputCentsPerMTok,
-		&m.Discount, &m.CachedInputCentsPerMTok, &m.Flag, &m.SyncedAt)
+		&m.Discount, &m.CachedInputCentsPerMTok, &m.ProviderConfigured, &m.Flag, &m.SyncedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
 	}

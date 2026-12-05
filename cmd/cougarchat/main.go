@@ -106,7 +106,9 @@ func serve() error {
 		return err
 	}
 	di := deepinfra.New(cfg.DeepInfraBaseURL)
-	providers := map[string]provider.Provider{di.ID(): di}
+	// Supported providers, in the order the admin screen lists them. Adding one
+	// (e.g. OpenRouter) means implementing provider.Provider and listing it here.
+	providers := provider.NewRegistry(di)
 	hub := chat.NewHub()
 	chatSvc := &chat.Service{
 		Store: st, Hub: hub, Providers: providers, Secrets: box, Fetcher: fetch.New(),
@@ -182,12 +184,12 @@ func maintenance(ctx context.Context, st *store.Store, srv *httpapi.Server, cfg 
 		} else {
 			log.Info("backup written", "file", name)
 		}
-		if _, err := st.GetProviderKey(ctx, deepinfra.ID); err == nil {
-			if res, err := srv.SyncModels(ctx); err != nil {
-				log.Warn("daily model sync failed", "err", err)
-			} else {
-				log.Info("models synced", "total", res.Total, "added", res.Added, "auto_disabled", len(res.AutoDisabled))
-			}
+		if res, err := srv.SyncModels(ctx); errors.Is(err, httpapi.ErrNoProviders) {
+			// nothing configured yet
+		} else if err != nil {
+			log.Warn("daily model sync failed", "err", err)
+		} else {
+			log.Info("models synced", "total", res.Total, "added", res.Added, "auto_disabled", len(res.AutoDisabled), "failed", res.Failed)
 		}
 	}
 	// First run shortly after start, then daily.
