@@ -6,6 +6,13 @@ use_default_settings:
     remove:
       - ahmia
       - torch
+      # Instant-answer engines CougarChat doesn't use. Translation is better
+      # done by the chat model, and these would send text to extra third
+      # parties (Google via Lingva, MyMemory, dictzone).
+      - dictzone
+      - lingva
+      - mymemory translated
+      - currency
 
 # Engines SearXNG ships disabled that we want on (merged by name with the
 # defaults above).
