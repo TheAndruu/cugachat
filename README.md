@@ -95,7 +95,7 @@ docker compose logs cougarchat | grep setup_token
 Open `https://chat.andrewcuga.com` on a device on your Wi-Fi, paste the setup token and create the admin account. Then, under **Admin**:
 
 1. **Models:** paste your DeepInfra API key, press **Sync**, and enable a few ZDR models. Pick a small, cheap model for chat titles.
-2. **Web search:** turn it on. The SearXNG URL is already `http://searxng:8080`; press **Test** to check it.
+2. **Web search:** turn it on. The SearXNG URL is already `http://searxng:8080`; press **Test** to check it. **Show stats** lists each search engine with its reliability, speed and any errors (blocked, timeouts).
 3. **Users:** add each family member. Each one gets a temporary password and chooses their own at first sign-in.
 
 On phones, open the URL, then use **Share → Add to Home Screen** (iOS) or **Install app** (Android). It only works on your home network. On cellular the name points at a private address that goes nowhere, by design.

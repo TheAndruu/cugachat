@@ -103,6 +103,7 @@ func (s *Server) Handler() http.Handler {
 	a("GET /api/admin/settings", s.adminGetSettings)
 	a("PUT /api/admin/settings", s.adminSetSettings)
 	a("POST /api/admin/search/test", s.adminTestSearch)
+	a("GET /api/admin/search/stats", s.adminSearchStats)
 	a("GET /api/admin/usage", s.adminUsage)
 	a("GET /api/admin/system", s.adminSystem)
 	a("POST /api/admin/backup", s.adminBackup)

@@ -57,8 +57,13 @@ type modelOut struct {
 }
 
 type tokenPricing struct {
-	CentsPerInputToken  float64 `json:"cents_per_input_token"`
-	CentsPerOutputToken float64 `json:"cents_per_output_token"`
+	CentsPerInputToken  float64 `json:"cents_per_input_token"`  // list price
+	CentsPerOutputToken float64 `json:"cents_per_output_token"` // list price
+	// Discount is the fraction off list currently applied to every token type
+	// (DeepInfra's "51% off"); the usage `estimated_cost` already reflects it.
+	Discount *float64 `json:"discount"`
+	// CachedRate is the cached-input price as a fraction of the input price.
+	CachedRate *float64 `json:"rate_per_input_token_cached"`
 }
 
 func (d *DeepInfra) ListModels(ctx context.Context, apiKey string) ([]store.SyncedModel, error) {
@@ -97,9 +102,9 @@ func convert(list []modelOut) []store.SyncedModel {
 		}
 		seen[m.ModelName] = true
 		sm := store.SyncedModel{
-			Name:           m.ModelName,
-			Description:    truncate(m.Description, 500),
-			ZDR:            m.ZDR,
+			Name:        m.ModelName,
+			Description: truncate(m.Description, 500),
+			ZDR:         m.ZDR,
 			// `deprecated` is a unix time; future values are scheduled deprecations.
 			Deprecated:     m.Deprecated != nil && *m.Deprecated > 0 && *m.Deprecated <= now,
 			SupportsVision: slices.Contains(m.Tags, "multimodal") || slices.Contains(m.Tags, "vision"),
@@ -113,8 +118,16 @@ func convert(list []modelOut) []store.SyncedModel {
 		}
 		var p tokenPricing
 		if len(m.Pricing) > 0 && json.Unmarshal(m.Pricing, &p) == nil {
-			sm.InputCentsPerMTok = p.CentsPerInputToken * 1e6
-			sm.OutputCentsPerMTok = p.CentsPerOutputToken * 1e6
+			mult := 1.0
+			if p.Discount != nil && *p.Discount > 0 && *p.Discount < 1 {
+				sm.Discount = *p.Discount
+				mult = 1 - *p.Discount
+			}
+			sm.InputCentsPerMTok = p.CentsPerInputToken * 1e6 * mult
+			sm.OutputCentsPerMTok = p.CentsPerOutputToken * 1e6 * mult
+			if p.CachedRate != nil && *p.CachedRate > 0 {
+				sm.CachedInputCentsPerMTok = sm.InputCentsPerMTok * *p.CachedRate
+			}
 		}
 		out = append(out, sm)
 	}

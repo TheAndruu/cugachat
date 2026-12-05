@@ -107,8 +107,11 @@ type Model struct {
 	ContextLength      int     `json:"context_length"`
 	InputCentsPerMTok  float64 `json:"input_cents_per_mtok"`
 	OutputCentsPerMTok float64 `json:"output_cents_per_mtok"`
-	Flag               string  `json:"flag"`
-	SyncedAt           int64   `json:"synced_at"`
+	// Prices above are what's charged now, after Discount (fraction off list).
+	Discount                float64 `json:"discount"`
+	CachedInputCentsPerMTok float64 `json:"cached_input_cents_per_mtok"`
+	Flag                    string  `json:"flag"`
+	SyncedAt                int64   `json:"synced_at"`
 }
 
 // Label is what users see.
@@ -128,13 +131,13 @@ func (m *Model) Usable(zdrOnly bool) bool {
 }
 
 const modelCols = `id, provider, name, display_name, description, enabled, zdr, available, deprecated, replaced_by,
-	supports_tools, supports_vision, context_length, input_cents_per_mtok, output_cents_per_mtok, flag, synced_at`
+	supports_tools, supports_vision, context_length, input_cents_per_mtok, output_cents_per_mtok, discount, cached_input_cents_per_mtok, flag, synced_at`
 
 func scanModel(row interface{ Scan(...any) error }) (*Model, error) {
 	var m Model
 	err := row.Scan(&m.ID, &m.Provider, &m.Name, &m.DisplayName, &m.Description, &m.Enabled, &m.ZDR, &m.Available,
 		&m.Deprecated, &m.ReplacedBy, &m.SupportsTools, &m.SupportsVision, &m.ContextLength, &m.InputCentsPerMTok, &m.OutputCentsPerMTok,
-		&m.Flag, &m.SyncedAt)
+		&m.Discount, &m.CachedInputCentsPerMTok, &m.Flag, &m.SyncedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
 	}
@@ -174,6 +177,10 @@ type SyncedModel struct {
 	ContextLength      int
 	InputCentsPerMTok  float64
 	OutputCentsPerMTok float64
+	// Discount is the fraction off list price already applied to the prices
+	// above; CachedInputCentsPerMTok is 0 when the provider doesn't say.
+	Discount                float64
+	CachedInputCentsPerMTok float64
 }
 
 type SyncResult struct {
@@ -200,14 +207,15 @@ func (s *Store) SyncModels(ctx context.Context, provider string, list []SyncedMo
 			// Capability flags come from provider tags for new models only;
 			// afterwards they're the admin's to adjust.
 			_, err := tx.ExecContext(ctx, `INSERT INTO models (provider, name, description, zdr, available, deprecated, replaced_by,
-					supports_vision, supports_tools, context_length, input_cents_per_mtok, output_cents_per_mtok, synced_at)
-				VALUES (?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?)
+					supports_vision, supports_tools, context_length, input_cents_per_mtok, output_cents_per_mtok, discount, cached_input_cents_per_mtok, synced_at)
+				VALUES (?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 				ON CONFLICT(provider, name) DO UPDATE SET description = excluded.description, zdr = excluded.zdr, available = 1,
 					deprecated = excluded.deprecated, replaced_by = excluded.replaced_by, context_length = excluded.context_length,
 					input_cents_per_mtok = excluded.input_cents_per_mtok, output_cents_per_mtok = excluded.output_cents_per_mtok,
+					discount = excluded.discount, cached_input_cents_per_mtok = excluded.cached_input_cents_per_mtok,
 					synced_at = excluded.synced_at`,
 				provider, m.Name, m.Description, boolInt(m.ZDR), boolInt(m.Deprecated), m.ReplacedBy, boolInt(m.SupportsVision),
-				boolInt(m.SupportsTools), m.ContextLength, m.InputCentsPerMTok, m.OutputCentsPerMTok, t)
+				boolInt(m.SupportsTools), m.ContextLength, m.InputCentsPerMTok, m.OutputCentsPerMTok, m.Discount, m.CachedInputCentsPerMTok, t)
 			if err != nil {
 				return err
 			}
