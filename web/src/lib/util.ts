@@ -1,0 +1,84 @@
+/**
+ * Downscale and re-encode a photo in the browser before upload. Drawing to a
+ * canvas drops all metadata, including EXIF GPS location.
+ */
+export async function prepareImage(file: File, maxSide = 1568): Promise<File> {
+  if (!file.type.startsWith('image/') || file.type === 'image/gif') return file;
+  let bitmap: ImageBitmap;
+  try {
+    bitmap = await createImageBitmap(file, { imageOrientation: 'from-image' });
+  } catch {
+    return file; // unsupported format (e.g. HEIC outside Safari): let the server decide
+  }
+  const scale = Math.min(1, maxSide / Math.max(bitmap.width, bitmap.height));
+  const w = Math.round(bitmap.width * scale);
+  const h = Math.round(bitmap.height * scale);
+  const canvas = document.createElement('canvas');
+  canvas.width = w;
+  canvas.height = h;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return file;
+  ctx.drawImage(bitmap, 0, 0, w, h);
+  bitmap.close();
+  const keepPng = file.type === 'image/png' && file.size < 1_500_000;
+  const type = keepPng ? 'image/png' : 'image/jpeg';
+  const blob = await new Promise<Blob | null>((r) => canvas.toBlob(r, type, 0.85));
+  if (!blob) return file;
+  const name = file.name.replace(/\.[^.]+$/, '') + (keepPng ? '.png' : '.jpg');
+  return new File([blob], name, { type });
+}
+
+export function formatBytes(n: number) {
+  if (n < 1024) return `${n} B`;
+  if (n < 1024 * 1024) return `${(n / 1024).toFixed(0)} KB`;
+  return `${(n / 1024 / 1024).toFixed(1)} MB`;
+}
+
+export function dayGroup(ts: number): string {
+  const d = new Date(ts);
+  const now = new Date();
+  const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+  const day = 86_400_000;
+  if (ts >= startOfToday) return 'Today';
+  if (ts >= startOfToday - day) return 'Yesterday';
+  if (ts >= startOfToday - 7 * day) return 'Previous 7 days';
+  if (ts >= startOfToday - 30 * day) return 'Previous 30 days';
+  return d.toLocaleDateString(undefined, { month: 'long', year: 'numeric' });
+}
+
+export function relativeDate(ts: number) {
+  return new Date(ts).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
+}
+
+export async function copyText(text: string): Promise<boolean> {
+  try {
+    await navigator.clipboard.writeText(text);
+    return true;
+  } catch {
+    // Fallback for non-secure contexts (plain-HTTP LAN access).
+    const ta = document.createElement('textarea');
+    ta.value = text;
+    ta.style.position = 'fixed';
+    ta.style.opacity = '0';
+    document.body.appendChild(ta);
+    ta.select();
+    const ok = document.execCommand('copy');
+    ta.remove();
+    return ok;
+  }
+}
+
+/** Search snippets mark matches with \x02…\x03; escape then highlight. */
+export function snippetHtml(s: string) {
+  const esc = s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  return esc.replace(/\x02/g, '<mark>').replace(/\x03/g, '</mark>');
+}
+
+export const isTouch = () => window.matchMedia('(pointer: coarse)').matches;
+
+export function dollars(cents: number) {
+  const d = cents / 100;
+  if (d === 0) return '$0';
+  if (d < 0.01) return '<$0.01';
+  return '$' + d.toFixed(d < 10 ? 2 : 0);
+}

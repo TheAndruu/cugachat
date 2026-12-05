@@ -1,0 +1,12 @@
+/data/
+/bin/
+web/node_modules/
+web/dist/
+deploy/.env
+deploy/secrets/
+*.db
+*.db-wal
+*.db-shm
+.DS_Store
+deploy/.update-state/
+deploy/.env.local

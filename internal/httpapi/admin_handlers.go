@@ -1,0 +1,426 @@
+package httpapi
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"net/url"
+	"os"
+	"runtime"
+	"strings"
+	"time"
+
+	"cougarchat/internal/attach"
+	"cougarchat/internal/auth"
+	"cougarchat/internal/provider/deepinfra"
+	"cougarchat/internal/store"
+	"cougarchat/internal/tools/search"
+)
+
+// --- users ---
+
+func (s *Server) adminListUsers(w http.ResponseWriter, r *http.Request) {
+	users, err := s.Store.ListUsers(r.Context())
+	if err != nil {
+		s.internalError(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, users)
+}
+
+func (s *Server) adminCreateUser(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Username    string `json:"username"`
+		DisplayName string `json:"display_name"`
+		Role        string `json:"role"`
+	}
+	if !readJSON(w, r, &req) {
+		return
+	}
+	req.Username = strings.TrimSpace(req.Username)
+	if !validUsername(req.Username) {
+		writeError(w, http.StatusBadRequest, "username must be 2-32 letters, digits, dots, dashes or underscores")
+		return
+	}
+	if req.Role != "admin" {
+		req.Role = "user"
+	}
+	temp := auth.RandomPassword()
+	hash, err := auth.HashPassword(temp)
+	if err != nil {
+		s.internalError(w, r, err)
+		return
+	}
+	u, err := s.Store.CreateUser(r.Context(), req.Username, strings.TrimSpace(req.DisplayName), hash, req.Role, true)
+	if errors.Is(err, store.ErrUsernameTaken) {
+		writeError(w, http.StatusConflict, "that username is taken")
+		return
+	}
+	if err != nil {
+		s.internalError(w, r, err)
+		return
+	}
+	// The temporary password is shown once; the user must change it on first sign-in.
+	writeJSON(w, http.StatusCreated, map[string]any{"user": u, "temporary_password": temp})
+}
+
+func (s *Server) adminUpdateUser(w http.ResponseWriter, r *http.Request) {
+	me := auth.UserFrom(r.Context())
+	id, ok := pathInt(r, "id")
+	if !ok {
+		writeError(w, http.StatusBadRequest, "bad id")
+		return
+	}
+	var req struct {
+		DisplayName *string `json:"display_name"`
+		Role        *string `json:"role"`
+		Disabled    *bool   `json:"disabled"`
+	}
+	if !readJSON(w, r, &req) {
+		return
+	}
+	if req.Role != nil && *req.Role != "admin" && *req.Role != "user" {
+		writeError(w, http.StatusBadRequest, "role must be admin or user")
+		return
+	}
+	if id == me.ID && ((req.Role != nil && *req.Role != "admin") || (req.Disabled != nil && *req.Disabled)) {
+		writeError(w, http.StatusBadRequest, "you can't demote or disable your own account")
+		return
+	}
+	if err := s.Store.UpdateUser(r.Context(), id, store.UserPatch{DisplayName: req.DisplayName, Role: req.Role, Disabled: req.Disabled}); err != nil {
+		s.storeError(w, r, err)
+		return
+	}
+	if req.Disabled != nil && *req.Disabled {
+		_ = s.Store.DeleteUserSessions(r.Context(), id, nil)
+	}
+	u, err := s.Store.GetUser(r.Context(), id)
+	if err != nil {
+		s.storeError(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, u)
+}
+
+func (s *Server) adminDeleteUser(w http.ResponseWriter, r *http.Request) {
+	me := auth.UserFrom(r.Context())
+	id, ok := pathInt(r, "id")
+	if !ok {
+		writeError(w, http.StatusBadRequest, "bad id")
+		return
+	}
+	if id == me.ID {
+		writeError(w, http.StatusBadRequest, "you can't delete your own account")
+		return
+	}
+	if err := s.Store.DeleteUser(r.Context(), id); err != nil {
+		s.storeError(w, r, err)
+		return
+	}
+	if err := attach.RemoveUserDir(s.UploadsDir, id); err != nil {
+		s.Log.Warn("remove user uploads", "user", id, "err", err)
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (s *Server) adminResetPassword(w http.ResponseWriter, r *http.Request) {
+	id, ok := pathInt(r, "id")
+	if !ok {
+		writeError(w, http.StatusBadRequest, "bad id")
+		return
+	}
+	temp := auth.RandomPassword()
+	hash, err := auth.HashPassword(temp)
+	if err != nil {
+		s.internalError(w, r, err)
+		return
+	}
+	if err := s.Store.SetPassword(r.Context(), id, hash, true); err != nil {
+		s.storeError(w, r, err)
+		return
+	}
+	_ = s.Store.DeleteUserSessions(r.Context(), id, nil)
+	writeJSON(w, http.StatusOK, map[string]string{"temporary_password": temp})
+}
+
+// --- provider ---
+
+func (s *Server) adminGetProvider(w http.ResponseWriter, r *http.Request) {
+	pk, err := s.Store.GetProviderKey(r.Context(), deepinfra.ID)
+	if errors.Is(err, store.ErrNotFound) {
+		writeJSON(w, http.StatusOK, map[string]any{"id": deepinfra.ID, "configured": false})
+		return
+	}
+	if err != nil {
+		s.internalError(w, r, err)
+		return
+	}
+	// The key itself never leaves the server.
+	writeJSON(w, http.StatusOK, map[string]any{"id": deepinfra.ID, "configured": true, "last4": pk.Last4, "updated_at": pk.UpdatedAt})
+}
+
+func (s *Server) adminSetProvider(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		APIKey string `json:"api_key"`
+	}
+	if !readJSON(w, r, &req) {
+		return
+	}
+	key := strings.TrimSpace(req.APIKey)
+	if len(key) < 8 || len(key) > 512 || strings.ContainsAny(key, " \t\r\n") {
+		writeError(w, http.StatusBadRequest, "that doesn't look like an API key")
+		return
+	}
+	enc, err := s.Chat.Secrets.Seal([]byte(key))
+	if err != nil {
+		s.internalError(w, r, err)
+		return
+	}
+	if err := s.Store.SetProviderKey(r.Context(), deepinfra.ID, enc, key[len(key)-4:]); err != nil {
+		s.internalError(w, r, err)
+		return
+	}
+	s.adminGetProvider(w, r)
+}
+
+func (s *Server) adminDeleteProvider(w http.ResponseWriter, r *http.Request) {
+	if err := s.Store.DeleteProviderKey(r.Context(), deepinfra.ID); err != nil {
+		s.internalError(w, r, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// --- models ---
+
+func (s *Server) adminListModels(w http.ResponseWriter, r *http.Request) {
+	models, err := s.Store.ListModels(r.Context())
+	if err != nil {
+		s.internalError(w, r, err)
+		return
+	}
+	if models == nil {
+		models = []*store.Model{}
+	}
+	writeJSON(w, http.StatusOK, models)
+}
+
+func (s *Server) adminSyncModels(w http.ResponseWriter, r *http.Request) {
+	res, err := s.SyncModels(r.Context())
+	if err != nil {
+		writeError(w, http.StatusBadGateway, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, res)
+}
+
+// SyncModels refreshes the model list from DeepInfra (also run daily).
+func (s *Server) SyncModels(ctx context.Context) (store.SyncResult, error) {
+	sys, err := s.Store.GetSystemSettings(ctx)
+	if err != nil {
+		return store.SyncResult{}, err
+	}
+	key, _ := s.Chat.APIKey(ctx, deepinfra.ID) // listing works without a key too
+	list, err := s.Providers[deepinfra.ID].ListModels(ctx, key)
+	if err != nil {
+		return store.SyncResult{}, err
+	}
+	if len(list) == 0 {
+		return store.SyncResult{}, errors.New("DeepInfra returned no text models; not changing anything")
+	}
+	res, err := s.Store.SyncModels(ctx, deepinfra.ID, list, sys.ZDROnly)
+	if err == nil && len(res.AutoDisabled) > 0 {
+		s.Log.Warn("models auto-disabled during sync", "models", res.AutoDisabled)
+	}
+	return res, err
+}
+
+func (s *Server) adminUpdateModel(w http.ResponseWriter, r *http.Request) {
+	id, ok := pathInt(r, "id")
+	if !ok {
+		writeError(w, http.StatusBadRequest, "bad id")
+		return
+	}
+	var req struct {
+		Enabled        *bool   `json:"enabled"`
+		DisplayName    *string `json:"display_name"`
+		SupportsTools  *bool   `json:"supports_tools"`
+		SupportsVision *bool   `json:"supports_vision"`
+	}
+	if !readJSON(w, r, &req) {
+		return
+	}
+	m, err := s.Store.GetModel(r.Context(), id)
+	if err != nil {
+		s.storeError(w, r, err)
+		return
+	}
+	if req.Enabled != nil && *req.Enabled {
+		sys, err := s.Store.GetSystemSettings(r.Context())
+		if err != nil {
+			s.internalError(w, r, err)
+			return
+		}
+		if sys.ZDROnly && !m.ZDR {
+			writeError(w, http.StatusBadRequest, "this model isn't covered by zero data retention; turn off ZDR-only first if you really want it")
+			return
+		}
+		if !m.Available {
+			writeError(w, http.StatusBadRequest, "this model is no longer offered by DeepInfra")
+			return
+		}
+	}
+	if req.DisplayName != nil {
+		d := strings.TrimSpace(*req.DisplayName)
+		if len([]rune(d)) > 60 {
+			d = string([]rune(d)[:60])
+		}
+		req.DisplayName = &d
+	}
+	if err := s.Store.UpdateModel(r.Context(), id, store.ModelPatch{Enabled: req.Enabled, DisplayName: req.DisplayName,
+		SupportsTools: req.SupportsTools, SupportsVision: req.SupportsVision}); err != nil {
+		s.storeError(w, r, err)
+		return
+	}
+	m, err = s.Store.GetModel(r.Context(), id)
+	if err != nil {
+		s.storeError(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, m)
+}
+
+// --- system settings ---
+
+func (s *Server) adminGetSettings(w http.ResponseWriter, r *http.Request) {
+	st, err := s.Store.GetSystemSettings(r.Context())
+	if err != nil {
+		s.internalError(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, st)
+}
+
+func (s *Server) adminSetSettings(w http.ResponseWriter, r *http.Request) {
+	old, err := s.Store.GetSystemSettings(r.Context())
+	if err != nil {
+		s.internalError(w, r, err)
+		return
+	}
+	st := old
+	if !readJSON(w, r, &st) {
+		return
+	}
+	st.SearxngURL = strings.TrimRight(strings.TrimSpace(st.SearxngURL), "/")
+	if st.SearxngURL != "" {
+		u, err := url.Parse(st.SearxngURL)
+		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+			writeError(w, http.StatusBadRequest, "SearXNG URL must be an http(s) URL")
+			return
+		}
+	}
+	if st.SearchResults < 1 || st.SearchResults > 20 {
+		st.SearchResults = 6
+	}
+	if st.SafeSearch < 0 || st.SafeSearch > 2 {
+		st.SafeSearch = 1
+	}
+	for _, id := range []int64{st.TitleModelID, st.DefaultModelID} {
+		if id != 0 {
+			if _, err := s.Store.GetModel(r.Context(), id); err != nil {
+				writeError(w, http.StatusBadRequest, "unknown model selected")
+				return
+			}
+		}
+	}
+	if st.ZDROnly && !old.ZDROnly {
+		if err := s.Store.DisableNonZDR(r.Context()); err != nil {
+			s.internalError(w, r, err)
+			return
+		}
+	}
+	if err := s.Store.SetSystemSettings(r.Context(), st); err != nil {
+		s.internalError(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, st)
+}
+
+func (s *Server) adminTestSearch(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Query      string `json:"query"`
+		SearxngURL string `json:"searxng_url"`
+	}
+	if !readJSON(w, r, &req) {
+		return
+	}
+	st, err := s.Store.GetSystemSettings(r.Context())
+	if err != nil {
+		s.internalError(w, r, err)
+		return
+	}
+	if req.SearxngURL != "" {
+		st.SearxngURL = req.SearxngURL
+	}
+	if req.Query == "" {
+		req.Query = "weather"
+	}
+	sp := &search.SearXNG{BaseURL: st.SearxngURL, SafeSearch: st.SafeSearch}
+	results, err := sp.Search(r.Context(), req.Query, 5)
+	if err != nil {
+		writeError(w, http.StatusBadGateway, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, results)
+}
+
+// --- usage ---
+
+func (s *Server) adminUsage(w http.ResponseWriter, r *http.Request) {
+	month := r.URL.Query().Get("month") // YYYY-MM, default current
+	start, err := time.ParseInLocation("2006-01", month, time.Local)
+	if err != nil {
+		n := time.Now()
+		start = time.Date(n.Year(), n.Month(), 1, 0, 0, 0, 0, time.Local)
+	}
+	end := start.AddDate(0, 1, 0)
+	rows, err := s.Store.UsageBetween(r.Context(), start.UnixMilli(), end.UnixMilli())
+	if err != nil {
+		s.internalError(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"month": start.Format("2006-01"), "rows": rows})
+}
+
+// --- system ---
+
+func fileSize(p string) int64 {
+	if st, err := os.Stat(p); err == nil {
+		return st.Size()
+	}
+	return 0
+}
+
+func (s *Server) adminSystem(w http.ResponseWriter, r *http.Request) {
+	backups, err := store.ListBackups(s.BackupsDir)
+	if err != nil {
+		s.internalError(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"version":    s.Version,
+		"go_version": runtime.Version(),
+		"arch":       runtime.GOOS + "/" + runtime.GOARCH,
+		"db_bytes":   fileSize(s.DBPath) + fileSize(s.DBPath+"-wal"),
+		"backups":    backups,
+	})
+}
+
+func (s *Server) adminBackup(w http.ResponseWriter, r *http.Request) {
+	name, err := s.Store.Backup(r.Context(), s.BackupsDir, 14)
+	if err != nil {
+		s.internalError(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"name": name})
+}

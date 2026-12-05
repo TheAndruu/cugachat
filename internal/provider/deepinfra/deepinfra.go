@@ -1,0 +1,129 @@
+// Package deepinfra implements the DeepInfra provider.
+//
+// Chat uses DeepInfra's OpenAI-compatible endpoint. Model sync uses the native
+// /models/list endpoint because only it reports `zdr` (true when DeepInfra
+// hosts the model itself and zero data retention applies; false for
+// partner-served models such as Google and Anthropic).
+package deepinfra
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"slices"
+	"strings"
+	"time"
+
+	"cougarchat/internal/provider"
+	"cougarchat/internal/store"
+)
+
+const ID = "deepinfra"
+
+type DeepInfra struct {
+	BaseURL string // https://api.deepinfra.com
+	chat    *provider.OpenAICompat
+	client  *http.Client
+}
+
+func New(baseURL string) *DeepInfra {
+	baseURL = strings.TrimRight(baseURL, "/")
+	return &DeepInfra{
+		BaseURL: baseURL,
+		chat:    &provider.OpenAICompat{BaseURL: baseURL + "/v1/openai"},
+		client:  &http.Client{Timeout: 60 * time.Second},
+	}
+}
+
+func (d *DeepInfra) ID() string { return ID }
+
+func (d *DeepInfra) ChatStream(ctx context.Context, apiKey string, req provider.ChatRequest, onDelta func(provider.Delta)) (*provider.Result, error) {
+	return d.chat.ChatStream(ctx, apiKey, req, onDelta)
+}
+
+// modelOut mirrors the fields of DeepInfra's ModelOut that we use.
+type modelOut struct {
+	ModelName    string          `json:"model_name"`
+	Type         string          `json:"type"`
+	ReportedType string          `json:"reported_type"`
+	Description  string          `json:"description"`
+	Tags         []string        `json:"tags"`
+	Pricing      json.RawMessage `json:"pricing"`
+	MaxTokens    *int            `json:"max_tokens"`
+	Deprecated   *int64          `json:"deprecated"`
+	ReplacedBy   *string         `json:"replaced_by"`
+	ZDR          bool            `json:"zdr"`
+}
+
+type tokenPricing struct {
+	CentsPerInputToken  float64 `json:"cents_per_input_token"`
+	CentsPerOutputToken float64 `json:"cents_per_output_token"`
+}
+
+func (d *DeepInfra) ListModels(ctx context.Context, apiKey string) ([]store.SyncedModel, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, d.BaseURL+"/models/list", nil)
+	if err != nil {
+		return nil, err
+	}
+	if apiKey != "" {
+		req.Header.Set("Authorization", "Bearer "+apiKey)
+	}
+	resp, err := d.client.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return nil, provider.ReadAPIError(resp)
+	}
+	var list []modelOut
+	if err := json.NewDecoder(resp.Body).Decode(&list); err != nil {
+		return nil, fmt.Errorf("decode DeepInfra model list: %w", err)
+	}
+	return convert(list), nil
+}
+
+func convert(list []modelOut) []store.SyncedModel {
+	out := make([]store.SyncedModel, 0, len(list))
+	now := time.Now().Unix()
+	seen := map[string]bool{}
+	for _, m := range list {
+		if m.ModelName == "" || seen[m.ModelName] {
+			continue
+		}
+		if m.ReportedType != "text-generation" && m.Type != "text-generation" {
+			continue
+		}
+		seen[m.ModelName] = true
+		sm := store.SyncedModel{
+			Name:           m.ModelName,
+			Description:    truncate(m.Description, 500),
+			ZDR:            m.ZDR,
+			// `deprecated` is a unix time; future values are scheduled deprecations.
+			Deprecated:     m.Deprecated != nil && *m.Deprecated > 0 && *m.Deprecated <= now,
+			SupportsVision: slices.Contains(m.Tags, "multimodal") || slices.Contains(m.Tags, "vision"),
+			SupportsTools:  slices.Contains(m.Tags, "tools"),
+		}
+		if sm.Deprecated && m.ReplacedBy != nil {
+			sm.ReplacedBy = *m.ReplacedBy
+		}
+		if m.MaxTokens != nil {
+			sm.ContextLength = *m.MaxTokens
+		}
+		var p tokenPricing
+		if len(m.Pricing) > 0 && json.Unmarshal(m.Pricing, &p) == nil {
+			sm.InputCentsPerMTok = p.CentsPerInputToken * 1e6
+			sm.OutputCentsPerMTok = p.CentsPerOutputToken * 1e6
+		}
+		out = append(out, sm)
+	}
+	return out
+}
+
+func truncate(s string, n int) string {
+	if len(s) <= n {
+		return s
+	}
+	return s[:n] + "…"
+}

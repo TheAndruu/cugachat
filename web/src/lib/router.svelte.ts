@@ -1,0 +1,60 @@
+// A minimal history-API router.
+
+export type Route =
+  | { name: 'chat'; id?: string }
+  | { name: 'login' }
+  | { name: 'setup' }
+  | { name: 'password' }
+  | { name: 'settings' }
+  | { name: 'trash' }
+  | { name: 'admin'; tab: string }
+  | { name: 'notfound' };
+
+export function parse(path: string): Route {
+  const p = path.replace(/\/+$/, '') || '/';
+  if (p === '/') return { name: 'chat' };
+  let m = p.match(/^\/c\/([a-z0-9]+)$/);
+  if (m) return { name: 'chat', id: m[1] };
+  if (p === '/login') return { name: 'login' };
+  if (p === '/setup') return { name: 'setup' };
+  if (p === '/password') return { name: 'password' };
+  if (p === '/settings') return { name: 'settings' };
+  if (p === '/trash') return { name: 'trash' };
+  m = p.match(/^\/admin(?:\/([a-z]+))?$/);
+  if (m) return { name: 'admin', tab: m[1] || 'users' };
+  return { name: 'notfound' };
+}
+
+class Router {
+  route = $state<Route>(parse(location.pathname));
+  /** A message to scroll to after navigating (from search results). */
+  focusMessage = $state<string | null>(null);
+
+  constructor() {
+    window.addEventListener('popstate', () => {
+      this.route = parse(location.pathname);
+    });
+  }
+
+  go(path: string, opts: { replace?: boolean } = {}) {
+    if (path === location.pathname) return;
+    if (opts.replace) history.replaceState(null, '', path);
+    else history.pushState(null, '', path);
+    this.route = parse(path);
+  }
+}
+
+export const router = new Router();
+
+/** Svelte action: turn same-origin <a href> clicks into client-side navigation. */
+export function link(node: HTMLAnchorElement) {
+  const onClick = (e: MouseEvent) => {
+    if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+    const href = node.getAttribute('href');
+    if (!href || !href.startsWith('/')) return;
+    e.preventDefault();
+    router.go(href);
+  };
+  node.addEventListener('click', onClick);
+  return { destroy: () => node.removeEventListener('click', onClick) };
+}

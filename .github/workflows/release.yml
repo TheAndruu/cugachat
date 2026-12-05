@@ -1,0 +1,184 @@
+# Builds the app, SearXNG and Caddy images for amd64 + arm64, tests and scans them,
+# and moves :stable only when everything passes. Servers pull only :stable.
+#
+# The nightly run exists for Dependabot: merges done by auto-merge (which uses
+# GITHUB_TOKEN) don't trigger push workflows, so each night this releases
+# master if that commit hasn't been released yet. It runs at 08:00 UTC
+# (3-4am US Eastern), before the servers' 4:30 update.
+name: release
+
+on:
+  push:
+    branches: [master]
+    tags: ["v*"]
+  schedule:
+    - cron: "0 8 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    permissions:
+      packages: read
+    outputs:
+      needed: ${{ steps.c.outputs.needed }}
+    steps:
+      - uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - id: c
+        name: Skip scheduled runs when this commit is already released
+        run: |
+          base="ghcr.io/${GITHUB_REPOSITORY,,}"
+          tag="sha-${GITHUB_SHA::7}"
+          digest() { docker buildx imagetools inspect "$1" --format '{{json .Manifest.Digest}}' 2>/dev/null || true; }
+          if [ "$GITHUB_EVENT_NAME" = schedule ] \
+             && [ -n "$(digest "$base:$tag")" ] && [ "$(digest "$base:$tag")" = "$(digest "$base:stable")" ] \
+             && [ -n "$(digest "$base-searxng:$tag")" ] && [ "$(digest "$base-searxng:$tag")" = "$(digest "$base-searxng:stable")" ] \
+             && [ -n "$(digest "$base-caddy:$tag")" ] && [ "$(digest "$base-caddy:$tag")" = "$(digest "$base-caddy:stable")" ]; then
+            echo "needed=false" >> "$GITHUB_OUTPUT"; echo "master ($tag) is already :stable"
+          else
+            echo "needed=true" >> "$GITHUB_OUTPUT"
+          fi
+
+  test:
+    needs: check
+    if: needs.check.outputs.needed == 'true'
+    uses: ./.github/workflows/ci.yml
+
+  build:
+    needs: test
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    strategy:
+      matrix:
+        include:
+          - name: app
+            context: .
+            suffix: ""
+          - name: searxng
+            context: deploy/searxng
+            suffix: "-searxng"
+          - name: caddy
+            context: deploy/caddy
+            suffix: "-caddy"
+    steps:
+      - uses: actions/checkout@v7
+      - id: vars
+        run: |
+          echo "image=ghcr.io/${GITHUB_REPOSITORY,,}${{ matrix.suffix }}" >> "$GITHUB_OUTPUT"
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then v="${GITHUB_REF_NAME}"; else v="$(date -u +%Y.%m.%d)-${GITHUB_SHA::7}"; fi
+          echo "version=$v" >> "$GITHUB_OUTPUT"
+      - uses: docker/setup-buildx-action@v4
+      - uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - id: meta
+        uses: docker/metadata-action@v6
+        with:
+          images: ${{ steps.vars.outputs.image }}
+          tags: |
+            type=sha,format=short
+            type=raw,value=edge,enable={{is_default_branch}}
+            type=semver,pattern={{version}}
+      - id: push
+        uses: docker/build-push-action@v7
+        with:
+          context: ${{ matrix.context }}
+          platforms: linux/amd64,linux/arm64
+          push: true
+          build-args: VERSION=${{ steps.vars.outputs.version }}
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          provenance: true
+          sbom: true
+          cache-from: type=gha,scope=${{ matrix.name }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.name }}
+
+  verify:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: read
+    steps:
+      - uses: actions/checkout@v7
+      - id: img # both images were pushed with this run's commit tag
+        run: |
+          base="ghcr.io/${GITHUB_REPOSITORY,,}"
+          echo "app=${base}:sha-${GITHUB_SHA::7}" >> "$GITHUB_OUTPUT"
+          echo "searxng=${base}-searxng:sha-${GITHUB_SHA::7}" >> "$GITHUB_OUTPUT"
+          echo "caddy=${base}-caddy:sha-${GITHUB_SHA::7}" >> "$GITHUB_OUTPUT"
+      - uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Smoke-test the pushed SearXNG image
+        run: deploy/searxng/smoke-test.sh "${{ steps.img.outputs.searxng }}"
+      - name: Smoke-test the pushed Caddy image
+        run: deploy/caddy/smoke-test.sh "${{ steps.img.outputs.caddy }}"
+      - name: Trivy scan app (fail on fixable HIGH/CRITICAL)
+        uses: aquasecurity/trivy-action@v0.36.0
+        env:
+          TRIVY_USERNAME: ${{ github.actor }}
+          TRIVY_PASSWORD: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          image-ref: ${{ steps.img.outputs.app }}
+          severity: HIGH,CRITICAL
+          ignore-unfixed: true
+          exit-code: "1"
+      - name: Trivy scan SearXNG
+        uses: aquasecurity/trivy-action@v0.36.0
+        env:
+          TRIVY_USERNAME: ${{ github.actor }}
+          TRIVY_PASSWORD: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          image-ref: ${{ steps.img.outputs.searxng }}
+          severity: HIGH,CRITICAL
+          ignore-unfixed: true
+          exit-code: "1"
+          skip-setup-trivy: true
+      - name: Trivy scan Caddy
+        uses: aquasecurity/trivy-action@v0.36.0
+        env:
+          TRIVY_USERNAME: ${{ github.actor }}
+          TRIVY_PASSWORD: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          image-ref: ${{ steps.img.outputs.caddy }}
+          severity: HIGH,CRITICAL
+          ignore-unfixed: true
+          exit-code: "1"
+          skip-setup-trivy: true
+
+  promote:
+    needs: verify
+    runs-on: ubuntu-latest
+    permissions:
+      packages: write
+    steps:
+      - uses: docker/setup-buildx-action@v4
+      - uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Move :stable to the tested images
+        run: |
+          base="ghcr.io/${GITHUB_REPOSITORY,,}"
+          for img in "$base" "$base-searxng" "$base-caddy"; do
+            docker buildx imagetools create -t "$img:stable" "$img:sha-${GITHUB_SHA::7}"
+          done

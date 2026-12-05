@@ -1,0 +1,257 @@
+// Command cougarchat is a private, self-hosted AI chat server.
+//
+//	cougarchat serve                     run the server (default)
+//	cougarchat healthcheck               exit 0 if the local server is healthy (for Docker)
+//	cougarchat reset-password <username> print a new temporary password for a user
+package main
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io/fs"
+	"log/slog"
+	"net"
+	"net/http"
+	"os"
+	"os/signal"
+	"strings"
+	"syscall"
+	"time"
+	_ "time/tzdata" // distroless has no zoneinfo; this makes TZ=America/New_York work
+
+	"cougarchat/internal/auth"
+	"cougarchat/internal/chat"
+	"cougarchat/internal/config"
+	"cougarchat/internal/httpapi"
+	"cougarchat/internal/provider"
+	"cougarchat/internal/provider/deepinfra"
+	"cougarchat/internal/secrets"
+	"cougarchat/internal/store"
+	"cougarchat/internal/tools/fetch"
+	"cougarchat/web"
+)
+
+// version is set at build time with -ldflags "-X main.version=...".
+var version = "dev"
+
+func main() {
+	cmd := "serve"
+	if len(os.Args) > 1 {
+		cmd = os.Args[1]
+	}
+	var err error
+	switch cmd {
+	case "serve":
+		err = serve()
+	case "healthcheck":
+		err = healthcheck()
+	case "reset-password":
+		if len(os.Args) < 3 {
+			err = errors.New("usage: cougarchat reset-password <username>")
+		} else {
+			err = resetPassword(os.Args[2])
+		}
+	case "version", "--version", "-v":
+		fmt.Println(version)
+	default:
+		err = fmt.Errorf("unknown command %q (expected serve, healthcheck, reset-password, version)", cmd)
+	}
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "error:", err)
+		os.Exit(1)
+	}
+}
+
+func newLogger(level string) *slog.Logger {
+	var l slog.Level
+	switch level {
+	case "debug":
+		l = slog.LevelDebug
+	case "warn":
+		l = slog.LevelWarn
+	case "error":
+		l = slog.LevelError
+	default:
+		l = slog.LevelInfo
+	}
+	return slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{Level: l}))
+}
+
+func serve() error {
+	cfg, err := config.Load()
+	if err != nil {
+		return err
+	}
+	log := newLogger(cfg.LogLevel)
+	slog.SetDefault(log)
+	for _, d := range []string{cfg.DataDir, cfg.UploadsDir(), cfg.BackupsDir()} {
+		if err := os.MkdirAll(d, 0o750); err != nil {
+			return fmt.Errorf("create %s: %w", d, err)
+		}
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	defer stop()
+
+	st, err := store.Open(ctx, cfg.DBPath())
+	if err != nil {
+		return err
+	}
+	defer st.Close()
+	if n, err := st.MarkInterrupted(ctx); err == nil && n > 0 {
+		log.Info("marked unfinished replies as interrupted", "count", n)
+	}
+	box, err := secrets.New(cfg.SecretKey)
+	if err != nil {
+		return err
+	}
+	di := deepinfra.New(cfg.DeepInfraBaseURL)
+	providers := map[string]provider.Provider{di.ID(): di}
+	hub := chat.NewHub()
+	chatSvc := &chat.Service{
+		Store: st, Hub: hub, Providers: providers, Secrets: box, Fetcher: fetch.New(),
+		UploadsDir: cfg.UploadsDir(), Log: log,
+	}
+	static, err := fs.Sub(web.Dist, "dist")
+	if err != nil {
+		return err
+	}
+	srv := &httpapi.Server{
+		Store:      st,
+		Sessions:   &auth.Sessions{Store: st, CookieSecure: cfg.CookieSecure},
+		Chat:       chatSvc,
+		Providers:  providers,
+		Log:        log,
+		Static:     static,
+		Version:    version,
+		UploadsDir: cfg.UploadsDir(),
+		BackupsDir: cfg.BackupsDir(),
+		DBPath:     cfg.DBPath(),
+	}
+
+	if n, err := st.CountUsers(ctx); err != nil {
+		return err
+	} else if n == 0 {
+		tok := auth.RandomToken(18)
+		srv.SetSetupToken(tok)
+		log.Warn("first run: open the app and create the admin account with this one-time setup token", "setup_token", tok)
+	}
+
+	go maintenance(ctx, st, srv, cfg, log)
+
+	httpSrv := &http.Server{
+		Addr:              cfg.Addr,
+		Handler:           srv.Handler(),
+		ReadHeaderTimeout: 10 * time.Second,
+		IdleTimeout:       120 * time.Second,
+		// No WriteTimeout: SSE streams stay open for the length of a reply.
+	}
+	errCh := make(chan error, 1)
+	go func() {
+		log.Info("listening", "addr", cfg.Addr, "version", version, "data", cfg.DataDir)
+		errCh <- httpSrv.ListenAndServe()
+	}()
+	select {
+	case err := <-errCh:
+		if !errors.Is(err, http.ErrServerClosed) {
+			return err
+		}
+	case <-ctx.Done():
+	}
+	log.Info("shutting down")
+	sctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	hub.Shutdown(sctx) // saves partial replies as interrupted
+	return httpSrv.Shutdown(sctx)
+}
+
+// maintenance runs periodic jobs: trash purge, session cleanup, nightly
+// backup, and a daily model sync that auto-disables models that lost ZDR.
+func maintenance(ctx context.Context, st *store.Store, srv *httpapi.Server, cfg config.Config, log *slog.Logger) {
+	run := func() {
+		if c, d, err := st.Purge(ctx, cfg.UploadsDir()); err != nil {
+			log.Error("purge", "err", err)
+		} else if c+d > 0 {
+			log.Info("purged", "conversations", c, "draft_uploads", d)
+		}
+		if err := st.DeleteExpiredSessions(ctx); err != nil {
+			log.Error("session cleanup", "err", err)
+		}
+		if name, err := st.Backup(ctx, cfg.BackupsDir(), 14); err != nil {
+			log.Error("backup", "err", err)
+		} else {
+			log.Info("backup written", "file", name)
+		}
+		if _, err := st.GetProviderKey(ctx, deepinfra.ID); err == nil {
+			if res, err := srv.SyncModels(ctx); err != nil {
+				log.Warn("daily model sync failed", "err", err)
+			} else {
+				log.Info("models synced", "total", res.Total, "added", res.Added, "auto_disabled", len(res.AutoDisabled))
+			}
+		}
+	}
+	// First run shortly after start, then daily.
+	t := time.NewTimer(2 * time.Minute)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+			run()
+			t.Reset(24 * time.Hour)
+		}
+	}
+}
+
+func healthcheck() error {
+	addr := os.Getenv("COUGARCHAT_ADDR")
+	if addr == "" {
+		addr = ":8080"
+	}
+	host, port, err := net.SplitHostPort(addr)
+	if err != nil {
+		return err
+	}
+	if host == "" || host == "0.0.0.0" || host == "::" {
+		host = "127.0.0.1"
+	}
+	c := &http.Client{Timeout: 4 * time.Second}
+	resp, err := c.Get("http://" + net.JoinHostPort(host, port) + "/api/health")
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return fmt.Errorf("unhealthy: HTTP %d", resp.StatusCode)
+	}
+	return nil
+}
+
+func resetPassword(username string) error {
+	cfg, err := config.Load()
+	if err != nil {
+		return err
+	}
+	ctx := context.Background()
+	st, err := store.Open(ctx, cfg.DBPath())
+	if err != nil {
+		return err
+	}
+	defer st.Close()
+	u, err := st.GetUserByUsername(ctx, strings.TrimSpace(username))
+	if err != nil {
+		return fmt.Errorf("user %q: %w", username, err)
+	}
+	temp := auth.RandomPassword()
+	hash, err := auth.HashPassword(temp)
+	if err != nil {
+		return err
+	}
+	if err := st.SetPassword(ctx, u.ID, hash, true); err != nil {
+		return err
+	}
+	_ = st.DeleteUserSessions(ctx, u.ID, nil)
+	fmt.Printf("Temporary password for %s: %s\n(they'll be asked to change it at sign-in)\n", u.Username, temp)
+	return nil
+}

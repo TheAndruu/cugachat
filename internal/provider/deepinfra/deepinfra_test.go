@@ -1,0 +1,63 @@
+package deepinfra
+
+import (
+	"context"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"testing"
+)
+
+// testdata/models_list.json is a trimmed real /models/list response.
+func TestListModelsFiltersAndFlags(t *testing.T) {
+	fixture, err := os.ReadFile("testdata/models_list.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/models/list" {
+			http.NotFound(w, r)
+			return
+		}
+		if r.Header.Get("Authorization") != "Bearer k" {
+			t.Errorf("missing auth header")
+		}
+		w.Write(fixture)
+	}))
+	defer srv.Close()
+
+	models, err := New(srv.URL).ListModels(context.Background(), "k")
+	if err != nil {
+		t.Fatal(err)
+	}
+	byName := map[string]bool{}
+	for _, m := range models {
+		byName[m.Name] = true
+	}
+	if byName["XpucT/Deliberate"] || byName["sentence-transformers/clip-ViT-B-32"] {
+		t.Fatal("non-text models must be filtered out")
+	}
+	if len(models) != 4 {
+		t.Fatalf("want 4 text models, got %d", len(models))
+	}
+	for _, m := range models {
+		switch m.Name {
+		case "anthropic/claude-3-7-sonnet-latest", "ByteDance/Seed-2.0-pro":
+			if m.ZDR {
+				t.Errorf("%s is partner-served and must not be ZDR", m.Name)
+			}
+		case "Qwen/Qwen3-VL-4B-Instruct":
+			if !m.ZDR || !m.SupportsVision || !m.SupportsTools {
+				t.Errorf("Qwen VL flags wrong: %+v", m)
+			}
+		case "zai-org/GLM-4.7-Flash":
+			if !m.ZDR || m.SupportsVision || !m.SupportsTools || m.InputCentsPerMTok <= 0 || m.ContextLength <= 0 {
+				t.Errorf("GLM flags wrong: %+v", m)
+			}
+			// The fixture's deprecation timestamp is in the past and names a replacement.
+			if !m.Deprecated || m.ReplacedBy == "" {
+				t.Errorf("GLM should be deprecated with a replacement: %+v", m)
+			}
+		}
+	}
+}

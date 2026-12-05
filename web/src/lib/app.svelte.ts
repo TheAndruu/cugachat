@@ -1,0 +1,134 @@
+import { api, ApiError, setAuthHandlers } from './api';
+import { router } from './router.svelte';
+import type { Config, Conversation, Folder, User, UserModel } from './types';
+
+export interface Toast {
+  id: number;
+  text: string;
+  kind: 'info' | 'error';
+}
+
+type Theme = 'system' | 'light' | 'dark';
+const media = window.matchMedia('(prefers-color-scheme: dark)');
+
+export function applyTheme(theme: Theme) {
+  const dark = theme === 'dark' || (theme === 'system' && media.matches);
+  document.documentElement.classList.toggle('dark', dark);
+  document.documentElement.classList.toggle('light', !dark);
+  localStorage.setItem('theme', theme);
+}
+
+class AppState {
+  user = $state<User | null>(null);
+  models = $state<UserModel[]>([]);
+  folders = $state<Folder[]>([]);
+  conversations = $state<Conversation[]>([]);
+  config = $state<Config | null>(null);
+  booted = $state(false);
+  sidebarOpen = $state(false);
+  toasts = $state<Toast[]>([]);
+  private toastId = 0;
+
+  constructor() {
+    applyTheme((localStorage.getItem('theme') as Theme) || 'system');
+    media.addEventListener('change', () => applyTheme(this.user?.settings.theme ?? 'system'));
+    setAuthHandlers(
+      () => {
+        this.user = null;
+        router.go('/login', { replace: true });
+      },
+      () => router.go('/password', { replace: true }),
+    );
+  }
+
+  get isAdmin() {
+    return this.user?.role === 'admin';
+  }
+
+  async boot() {
+    try {
+      const setup = await api.get<{ needed: boolean }>('/api/setup');
+      if (setup.needed) {
+        router.go('/setup', { replace: true });
+        return;
+      }
+      await this.loadBootstrap();
+      if (this.user?.must_change_password) {
+        router.go('/password', { replace: true });
+        return;
+      }
+      if (['login', 'setup', 'password'].includes(router.route.name)) router.go('/', { replace: true });
+      await this.refreshConversations();
+    } catch (e) {
+      if (e instanceof ApiError && e.status === 401) {
+        if (router.route.name !== 'login') router.go('/login', { replace: true });
+      } else {
+        this.toast(e instanceof Error ? e.message : 'Failed to load', 'error');
+      }
+    } finally {
+      this.booted = true;
+    }
+  }
+
+  async loadBootstrap() {
+    const b = await api.get<{ user: User; models: UserModel[]; folders: Folder[]; config: Config }>('/api/bootstrap');
+    this.user = b.user;
+    this.models = b.models;
+    this.folders = b.folders;
+    this.config = b.config;
+    applyTheme(b.user.settings.theme);
+  }
+
+  async afterSignIn() {
+    await this.loadBootstrap();
+    if (this.user?.must_change_password) {
+      router.go('/password', { replace: true });
+      return;
+    }
+    router.go('/', { replace: true });
+    await this.refreshConversations();
+  }
+
+  async signOut() {
+    await api.post('/api/logout').catch(() => {});
+    this.user = null;
+    this.conversations = [];
+    this.folders = [];
+    router.go('/login', { replace: true });
+  }
+
+  async refreshConversations() {
+    this.conversations = await api.get<Conversation[]>('/api/conversations');
+  }
+
+  async refreshFolders() {
+    this.folders = await api.get<Folder[]>('/api/folders');
+  }
+
+  upsertConversation(c: Conversation) {
+    const i = this.conversations.findIndex((x) => x.id === c.id);
+    if (i >= 0) this.conversations[i] = c;
+    else this.conversations = [c, ...this.conversations];
+  }
+
+  /** The model to use: conversation's, else user default, else admin default, else first. */
+  pickModel(preferred?: number | null): number | null {
+    const ok = (id?: number | null) => !!id && this.models.some((m) => m.id === id);
+    if (ok(preferred)) return preferred!;
+    if (ok(this.user?.settings.default_model_id)) return this.user!.settings.default_model_id;
+    if (ok(this.config?.default_model_id)) return this.config!.default_model_id;
+    return this.models[0]?.id ?? null;
+  }
+
+  toast(text: string, kind: Toast['kind'] = 'info') {
+    const id = ++this.toastId;
+    this.toasts = [...this.toasts, { id, text, kind }];
+    setTimeout(() => (this.toasts = this.toasts.filter((t) => t.id !== id)), kind === 'error' ? 6000 : 3000);
+  }
+
+  error(e: unknown) {
+    this.toast(e instanceof Error ? e.message : String(e), 'error');
+  }
+}
+
+export const app = new AppState();

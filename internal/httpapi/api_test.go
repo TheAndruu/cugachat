@@ -1,0 +1,390 @@
+package httpapi
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"log/slog"
+	"net/http"
+	"net/http/cookiejar"
+	"net/http/httptest"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"cougarchat/internal/auth"
+	"cougarchat/internal/chat"
+	"cougarchat/internal/provider"
+	"cougarchat/internal/secrets"
+	"cougarchat/internal/store"
+	"cougarchat/internal/tools/fetch"
+	"cougarchat/internal/tools/search"
+)
+
+// fakeProvider scripts replies: if tools are offered and no tool result is in
+// the history yet, it calls web_search; otherwise it streams "Hello world".
+// A message containing "slow" makes it wait until cancelled.
+type fakeProvider struct {
+	mu       sync.Mutex
+	requests []provider.ChatRequest
+}
+
+func (f *fakeProvider) ID() string { return "deepinfra" }
+
+func (f *fakeProvider) ListModels(context.Context, string) ([]store.SyncedModel, error) {
+	return []store.SyncedModel{{Name: "test/zdr-model", ZDR: true, SupportsTools: true}, {Name: "partner/model", ZDR: false}}, nil
+}
+
+func (f *fakeProvider) ChatStream(ctx context.Context, key string, req provider.ChatRequest, onDelta func(provider.Delta)) (*provider.Result, error) {
+	f.mu.Lock()
+	f.requests = append(f.requests, req)
+	f.mu.Unlock()
+	if key != "test-key-1234" {
+		return nil, &provider.APIError{Status: 401, Message: "bad key"}
+	}
+	last := req.Messages[len(req.Messages)-1]
+	if s, _ := last.Content.(string); strings.Contains(s, "slow") {
+		onDelta(provider.Delta{Content: "partial"})
+		<-ctx.Done()
+		return nil, ctx.Err()
+	}
+	if req.MaxTokens > 0 { // title request
+		return &provider.Result{Content: "Pelican Facts"}, nil
+	}
+	if len(req.Tools) > 0 && last.Role != "tool" {
+		return &provider.Result{ToolCalls: []provider.ToolCall{{ID: "c1", Type: "function",
+			Function: provider.FunctionCall{Name: "web_search", Arguments: `{"query":"pelicans"}`}}}}, nil
+	}
+	for _, w := range []string{"Hello", " world"} {
+		onDelta(provider.Delta{Content: w})
+		time.Sleep(5 * time.Millisecond)
+	}
+	return &provider.Result{Content: "Hello world", Usage: &provider.Usage{PromptTokens: 100, CompletionTokens: 2}}, nil
+}
+
+type fakeSearch struct{}
+
+func (fakeSearch) Search(ctx context.Context, q string, n int) ([]search.Result, error) {
+	return []search.Result{{Title: "Pelican - Wikipedia", URL: "https://en.wikipedia.org/wiki/Pelican", Snippet: "Large birds"}}, nil
+}
+
+type harness struct {
+	t     *testing.T
+	srv   *httptest.Server
+	fake  *fakeProvider
+	token string
+}
+
+func newHarness(t *testing.T) *harness {
+	t.Helper()
+	dir := t.TempDir()
+	st, err := store.Open(context.Background(), filepath.Join(dir, "t.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { st.Close() })
+	box, _ := secrets.New(strings.Repeat("k", 32))
+	fake := &fakeProvider{}
+	providers := map[string]provider.Provider{"deepinfra": fake}
+	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	hub := chat.NewHub()
+	s := &Server{
+		Store:    st,
+		Sessions: &auth.Sessions{Store: st, CookieSecure: "false"},
+		Chat: &chat.Service{Store: st, Hub: hub, Providers: providers, Secrets: box, Fetcher: fetch.New(),
+			UploadsDir: filepath.Join(dir, "uploads"), Log: log,
+			NewSearch: func(store.SystemSettings) search.Provider { return fakeSearch{} }},
+		Providers: providers, Log: log, Version: "test",
+		UploadsDir: filepath.Join(dir, "uploads"), BackupsDir: filepath.Join(dir, "backups"), DBPath: filepath.Join(dir, "t.db"),
+	}
+	s.SetSetupToken("setup-token")
+	h := &harness{t: t, srv: httptest.NewServer(s.Handler()), fake: fake}
+	t.Cleanup(h.srv.Close)
+	return h
+}
+
+func (h *harness) client() *http.Client {
+	jar, _ := cookiejar.New(nil)
+	return &http.Client{Jar: jar}
+}
+
+func (h *harness) do(c *http.Client, method, path string, body any, out any) int {
+	h.t.Helper()
+	var r io.Reader
+	if body != nil {
+		b, _ := json.Marshal(body)
+		r = bytes.NewReader(b)
+	}
+	req, _ := http.NewRequest(method, h.srv.URL+path, r)
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("X-CougarChat", "1")
+	resp, err := c.Do(req)
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	if out != nil {
+		json.NewDecoder(resp.Body).Decode(out)
+	}
+	return resp.StatusCode
+}
+
+type sseEvent struct {
+	id, typ, data string
+}
+
+func (h *harness) stream(c *http.Client, genID string, lastID string) []sseEvent {
+	h.t.Helper()
+	req, _ := http.NewRequest("GET", h.srv.URL+"/api/generations/"+genID+"/stream", nil)
+	if lastID != "" {
+		req.Header.Set("Last-Event-ID", lastID)
+	}
+	resp, err := c.Do(req)
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	var evs []sseEvent
+	var cur sseEvent
+	sc := bufio.NewScanner(resp.Body)
+	for sc.Scan() {
+		line := sc.Text()
+		switch {
+		case strings.HasPrefix(line, "id: "):
+			cur.id = line[4:]
+		case strings.HasPrefix(line, "event: "):
+			cur.typ = line[7:]
+		case strings.HasPrefix(line, "data: "):
+			cur.data = line[6:]
+		case line == "" && cur.typ != "":
+			evs = append(evs, cur)
+			cur = sseEvent{}
+		}
+	}
+	return evs
+}
+
+// setupAdmin creates the admin, a DeepInfra key and an enabled ZDR model.
+func (h *harness) setupAdmin() (*http.Client, int64) {
+	admin := h.client()
+	if code := h.do(admin, "POST", "/api/setup", map[string]string{"token": "wrong", "username": "admin", "password": "long-enough-pw"}, nil); code != 403 {
+		h.t.Fatalf("setup with wrong token: %d", code)
+	}
+	if code := h.do(admin, "POST", "/api/setup", map[string]string{"token": "setup-token", "username": "admin", "password": "long-enough-pw"}, nil); code != 200 {
+		h.t.Fatalf("setup: %d", code)
+	}
+	h.do(admin, "PUT", "/api/admin/provider", map[string]string{"api_key": "test-key-1234"}, nil)
+	var res store.SyncResult
+	if code := h.do(admin, "POST", "/api/admin/models/sync", nil, &res); code != 200 || res.Added != 2 {
+		h.t.Fatalf("sync: %d %+v", code, res)
+	}
+	var models []store.Model
+	h.do(admin, "GET", "/api/admin/models", nil, &models)
+	var zdrID, partnerID int64
+	for _, m := range models {
+		if m.ZDR {
+			zdrID = m.ID
+		} else {
+			partnerID = m.ID
+		}
+	}
+	if code := h.do(admin, "PATCH", fmt.Sprintf("/api/admin/models/%d", partnerID), map[string]bool{"enabled": true}, nil); code != 400 {
+		h.t.Fatalf("enabling non-ZDR model under ZDR-only should fail, got %d", code)
+	}
+	if code := h.do(admin, "PATCH", fmt.Sprintf("/api/admin/models/%d", zdrID), map[string]bool{"enabled": true}, nil); code != 200 {
+		h.t.Fatalf("enable model: %d", code)
+	}
+	return admin, zdrID
+}
+
+func (h *harness) newChat(c *http.Client) string {
+	var conv store.Conversation
+	h.do(c, "POST", "/api/conversations", map[string]any{}, &conv)
+	return conv.ID
+}
+
+type sendResp struct {
+	UserMessage      store.Message `json:"user_message"`
+	AssistantMessage store.Message `json:"assistant_message"`
+}
+
+func TestChatFlow(t *testing.T) {
+	h := newHarness(t)
+	admin, modelID := h.setupAdmin()
+
+	// CSRF: state-changing calls without the header are refused.
+	resp, _ := admin.Post(h.srv.URL+"/api/folders", "application/json", strings.NewReader(`{"name":"x"}`))
+	if resp.StatusCode != 403 {
+		t.Fatalf("missing CSRF header: %d", resp.StatusCode)
+	}
+
+	convID := h.newChat(admin)
+	var sent sendResp
+	if code := h.do(admin, "POST", "/api/conversations/"+convID+"/messages",
+		map[string]any{"content": "tell me about pelicans", "parent_id": nil, "model_id": modelID}, &sent); code != 201 {
+		t.Fatalf("send: %d", code)
+	}
+	evs := h.stream(admin, sent.AssistantMessage.ID, "")
+	var text strings.Builder
+	for _, e := range evs {
+		if e.typ == "delta" {
+			var s string
+			json.Unmarshal([]byte(e.data), &s)
+			text.WriteString(s)
+		}
+	}
+	if text.String() != "Hello world" || evs[len(evs)-1].typ != "done" {
+		t.Fatalf("stream: %q, events %+v", text.String(), evs)
+	}
+
+	// Reconnecting with Last-Event-ID replays only what was missed.
+	replay := h.stream(admin, sent.AssistantMessage.ID, "1")
+	if len(replay) != len(evs)-1 {
+		t.Fatalf("replay got %d events, want %d", len(replay), len(evs)-1)
+	}
+
+	var detail struct {
+		Conversation store.Conversation `json:"conversation"`
+		Messages     []store.Message    `json:"messages"`
+	}
+	h.do(admin, "GET", "/api/conversations/"+convID, nil, &detail)
+	if len(detail.Messages) != 2 || detail.Messages[1].Content != "Hello world" || detail.Messages[1].Status != "done" {
+		t.Fatalf("saved messages: %+v", detail.Messages)
+	}
+	if detail.Conversation.Title != "Pelican Facts" {
+		t.Fatalf("title = %q", detail.Conversation.Title)
+	}
+
+	// Regenerate creates a sibling and moves the leaf.
+	var regen sendResp
+	if code := h.do(admin, "POST", "/api/conversations/"+convID+"/messages/"+sent.AssistantMessage.ID+"/regenerate",
+		map[string]any{"model_id": modelID}, &regen); code != 201 {
+		t.Fatalf("regenerate: %d", code)
+	}
+	h.stream(admin, regen.AssistantMessage.ID, "")
+	h.do(admin, "GET", "/api/conversations/"+convID, nil, &detail)
+	if len(detail.Messages) != 3 || detail.Conversation.CurrentLeafID != regen.AssistantMessage.ID {
+		t.Fatalf("after regenerate: leaf %s, %d msgs", detail.Conversation.CurrentLeafID, len(detail.Messages))
+	}
+
+	// Usage was recorded.
+	var usage struct {
+		Rows []store.UsageSummary `json:"rows"`
+	}
+	h.do(admin, "GET", "/api/admin/usage", nil, &usage)
+	if len(usage.Rows) == 0 || usage.Rows[0].PromptTokens != 200 {
+		t.Fatalf("usage: %+v", usage.Rows)
+	}
+
+	// Search finds the reply.
+	var hits []store.SearchHit
+	h.do(admin, "GET", "/api/search?q=hello", nil, &hits)
+	if len(hits) != 1 || hits[0].ConversationID != convID {
+		t.Fatalf("search: %+v", hits)
+	}
+}
+
+func TestWebSearchToolLoop(t *testing.T) {
+	h := newHarness(t)
+	admin, modelID := h.setupAdmin()
+	var st store.SystemSettings
+	h.do(admin, "GET", "/api/admin/settings", nil, &st)
+	st.WebSearchEnabled = true
+	h.do(admin, "PUT", "/api/admin/settings", st, nil)
+
+	convID := h.newChat(admin)
+	var sent sendResp
+	h.do(admin, "POST", "/api/conversations/"+convID+"/messages",
+		map[string]any{"content": "latest pelican news", "parent_id": nil, "model_id": modelID, "web_search": true}, &sent)
+	evs := h.stream(admin, sent.AssistantMessage.ID, "")
+	var done store.Message
+	json.Unmarshal([]byte(evs[len(evs)-1].data), &done)
+	if len(done.ToolSteps) != 1 || done.ToolSteps[0].Tool != "web_search" || len(done.ToolSteps[0].Sources) != 1 {
+		t.Fatalf("tool steps: %+v", done.ToolSteps)
+	}
+	if done.Content != "Hello world" {
+		t.Fatalf("content after tool loop: %q", done.Content)
+	}
+	// The second provider call included the tool result.
+	h.fake.mu.Lock()
+	defer h.fake.mu.Unlock()
+	found := false
+	for _, r := range h.fake.requests {
+		for _, m := range r.Messages {
+			if m.Role == "tool" && strings.Contains(m.Content.(string), "Pelican - Wikipedia") {
+				found = true
+			}
+		}
+	}
+	if !found {
+		t.Fatal("tool result never sent to the model")
+	}
+}
+
+func TestStopAndIsolation(t *testing.T) {
+	h := newHarness(t)
+	admin, modelID := h.setupAdmin()
+
+	// Create a family member who must change their temporary password.
+	var created struct {
+		User              store.User `json:"user"`
+		TemporaryPassword string     `json:"temporary_password"`
+	}
+	h.do(admin, "POST", "/api/admin/users", map[string]string{"username": "kid", "display_name": "Kid"}, &created)
+	kid := h.client()
+	if code := h.do(kid, "POST", "/api/login", map[string]string{"username": "kid", "password": created.TemporaryPassword}, nil); code != 200 {
+		t.Fatalf("kid login: %d", code)
+	}
+	if code := h.do(kid, "GET", "/api/conversations", nil, nil); code != 403 {
+		t.Fatalf("must change password first, got %d", code)
+	}
+	if code := h.do(kid, "POST", "/api/me/password", map[string]string{"current_password": created.TemporaryPassword, "new_password": "kids-new-password"}, nil); code != 204 {
+		t.Fatalf("change password: %d", code)
+	}
+
+	// The admin's conversation is invisible to the kid.
+	convID := h.newChat(admin)
+	if code := h.do(kid, "GET", "/api/conversations/"+convID, nil, nil); code != 404 {
+		t.Fatalf("cross-user read: %d", code)
+	}
+
+	// Stop a slow generation; the partial reply is kept.
+	var sent sendResp
+	h.do(admin, "POST", "/api/conversations/"+convID+"/messages",
+		map[string]any{"content": "slow please", "parent_id": nil, "model_id": modelID}, &sent)
+	time.Sleep(50 * time.Millisecond)
+	if code := h.do(admin, "POST", "/api/conversations/"+convID+"/messages",
+		map[string]any{"content": "again", "parent_id": sent.AssistantMessage.ID, "model_id": modelID}, nil); code != 409 {
+		t.Fatalf("second send while busy: %d", code)
+	}
+	if code := h.do(kid, "POST", "/api/generations/"+sent.AssistantMessage.ID+"/stop", nil, nil); code != 204 {
+		t.Fatalf("kid stop: %d", code)
+	}
+	h.do(admin, "POST", "/api/generations/"+sent.AssistantMessage.ID+"/stop", nil, nil)
+	evs := h.stream(admin, sent.AssistantMessage.ID, "")
+	var done store.Message
+	json.Unmarshal([]byte(evs[len(evs)-1].data), &done)
+	if done.Status != "stopped" || done.Content != "partial" {
+		t.Fatalf("stopped message: %+v", done)
+	}
+
+	// Trash and restore.
+	h.do(admin, "DELETE", "/api/conversations/"+convID, nil, nil)
+	var trash []store.Conversation
+	h.do(admin, "GET", "/api/conversations?trash=1", nil, &trash)
+	if len(trash) != 1 {
+		t.Fatalf("trash: %d", len(trash))
+	}
+	if code := h.do(admin, "POST", "/api/conversations/"+convID+"/restore", nil, nil); code != 204 {
+		t.Fatalf("restore: %d", code)
+	}
+	// Non-admins can't reach admin endpoints.
+	if code := h.do(kid, "GET", "/api/admin/users", nil, nil); code != 403 {
+		t.Fatalf("kid admin access: %d", code)
+	}
+}

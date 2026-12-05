@@ -1,0 +1,574 @@
+package chat
+
+import (
+	"context"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log/slog"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"sync"
+	"time"
+
+	"cougarchat/internal/provider"
+	"cougarchat/internal/secrets"
+	"cougarchat/internal/store"
+	"cougarchat/internal/textextract"
+	"cougarchat/internal/tools/fetch"
+	"cougarchat/internal/tools/search"
+)
+
+const (
+	MaxGeneration = 15 * time.Minute
+	maxToolRounds = 5
+	saveEvery     = time.Second
+	// Images older than this many user turns are summarized as text, to keep
+	// requests small.
+	imageTurns = 4
+)
+
+type Service struct {
+	Store      *store.Store
+	Hub        *Hub
+	Providers  map[string]provider.Provider
+	Secrets    *secrets.Box
+	Fetcher    *fetch.Fetcher
+	UploadsDir string
+	Log        *slog.Logger
+	// NewSearch builds the search backend from current settings (overridable in tests).
+	NewSearch func(st store.SystemSettings) search.Provider
+}
+
+func (s *Service) search(st store.SystemSettings) search.Provider {
+	if s.NewSearch != nil {
+		return s.NewSearch(st)
+	}
+	return &search.SearXNG{BaseURL: st.SearxngURL, SafeSearch: st.SafeSearch}
+}
+
+// APIKey decrypts the stored key for a provider.
+func (s *Service) APIKey(ctx context.Context, providerID string) (string, error) {
+	pk, err := s.Store.GetProviderKey(ctx, providerID)
+	if errors.Is(err, store.ErrNotFound) {
+		return "", provider.ErrNoKey
+	}
+	if err != nil {
+		return "", err
+	}
+	b, err := s.Secrets.Open(pk.KeyEnc)
+	if err != nil {
+		return "", err
+	}
+	return string(b), nil
+}
+
+type StartParams struct {
+	User      *store.User
+	Conv      *store.Conversation
+	Assistant *store.Message // the streaming placeholder
+	Model     *store.Model
+	WebSearch bool
+}
+
+// Start launches a generation in the background.
+func (s *Service) Start(p StartParams) *Generation {
+	return s.Hub.Start(p.Assistant.ID, p.Conv.ID, p.User.ID, MaxGeneration, func(ctx context.Context, g *Generation) {
+		s.run(ctx, g, p)
+	})
+}
+
+// turnState accumulates one assistant reply and persists it periodically.
+type turnState struct {
+	mu        sync.Mutex
+	content   strings.Builder
+	reasoning strings.Builder
+	steps     []store.ToolStep
+	lastSave  time.Time
+}
+
+func (t *turnState) snapshot() (string, string, []store.ToolStep) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.content.String(), t.reasoning.String(), append([]store.ToolStep{}, t.steps...)
+}
+
+func (s *Service) run(ctx context.Context, g *Generation, p StartParams) {
+	ts := &turnState{steps: []store.ToolStep{}}
+	finish := func(status, errMsg string) {
+		content, reasoning, steps := ts.snapshot()
+		// Use a fresh context: the generation's may already be cancelled.
+		sctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		if err := s.Store.FinishAssistant(sctx, p.Assistant.ID, content, reasoning, steps, status, errMsg); err != nil {
+			s.Log.Error("save reply", "err", err)
+		}
+		msg, err := s.Store.GetMessage(sctx, p.Assistant.ID)
+		if err != nil {
+			msg = &store.Message{ID: p.Assistant.ID, Status: status, Error: errMsg, Content: content}
+		}
+		g.emit(Event{Type: "done", Data: msg})
+	}
+
+	err := s.generate(ctx, g, p, ts)
+	switch {
+	case err == nil:
+		finish("done", "")
+	case ctx.Err() != nil && s.Hub.ShuttingDown():
+		finish("interrupted", "The server restarted while this reply was being written.")
+	case errors.Is(ctx.Err(), context.Canceled):
+		finish("stopped", "")
+	case errors.Is(ctx.Err(), context.DeadlineExceeded):
+		finish("error", "The reply took too long and was cut off.")
+	default:
+		s.Log.Warn("generation failed", "conversation", p.Conv.ID, "model", p.Model.Name, "err", err)
+		finish("error", err.Error())
+	}
+}
+
+func (s *Service) generate(ctx context.Context, g *Generation, p StartParams, ts *turnState) error {
+	sys, err := s.Store.GetSystemSettings(ctx)
+	if err != nil {
+		return err
+	}
+	prov := s.Providers[p.Model.Provider]
+	if prov == nil {
+		return fmt.Errorf("unknown provider %q", p.Model.Provider)
+	}
+	apiKey, err := s.APIKey(ctx, p.Model.Provider)
+	if err != nil {
+		return err
+	}
+	all, err := s.Store.ListMessages(ctx, p.Conv.ID)
+	if err != nil {
+		return err
+	}
+	path := store.PathTo(all, p.Assistant.ID)
+	if len(path) < 2 {
+		return errors.New("conversation history is missing")
+	}
+	history := path[:len(path)-1] // drop the placeholder
+	lastUser := history[len(history)-1]
+
+	if p.Conv.Title == "" && countUser(history) == 1 {
+		go s.makeTitle(p, lastUser, sys, g)
+	}
+
+	webOn := p.WebSearch && sys.WebSearchEnabled
+	useTools := webOn && p.Model.SupportsTools
+	var extraSystem []string
+
+	// Links pasted in the latest message are fetched up front: the user
+	// clearly wants the model to read them.
+	var fetched []string
+	if sys.FetchEnabled {
+		for _, u := range extractURLs(lastUser.Content, 3) {
+			step, text := s.runFetch(ctx, u)
+			s.addStep(g, ts, step)
+			if text != "" {
+				fetched = append(fetched, text)
+			}
+		}
+	}
+	if webOn && !useTools {
+		// The model can't call tools, so search once on its behalf.
+		q := searchQueryFrom(lastUser.Content)
+		step, text := s.runSearch(ctx, sys, q)
+		s.addStep(g, ts, step)
+		if text != "" {
+			extraSystem = append(extraSystem, "Web search results for the user's latest message (cite as [n] with links where relevant):\n\n"+text)
+		}
+	}
+
+	msgs := s.buildMessages(p, sys, history, extraSystem, fetched, useTools)
+	var tools []provider.Tool
+	if useTools {
+		tools = toolDefs(sys.FetchEnabled)
+	}
+
+	var usage provider.Usage
+	for round := 0; ; round++ {
+		if round > 0 {
+			ts.mu.Lock()
+			if ts.content.Len() > 0 {
+				ts.content.WriteString("\n\n")
+				g.emit(Event{Type: "delta", Data: "\n\n"})
+			}
+			ts.mu.Unlock()
+		}
+		res, err := prov.ChatStream(ctx, apiKey, provider.ChatRequest{Model: p.Model.Name, Messages: msgs, Tools: tools},
+			func(d provider.Delta) {
+				ts.mu.Lock()
+				ts.content.WriteString(d.Content)
+				ts.reasoning.WriteString(d.Reasoning)
+				save := time.Since(ts.lastSave) > saveEvery
+				if save {
+					ts.lastSave = time.Now()
+				}
+				ts.mu.Unlock()
+				if d.Reasoning != "" {
+					g.emit(Event{Type: "reasoning", Data: d.Reasoning})
+				}
+				if d.Content != "" {
+					g.emit(Event{Type: "delta", Data: d.Content})
+				}
+				if save {
+					c, r, st := ts.snapshot()
+					_ = s.Store.SaveAssistantProgress(ctx, p.Assistant.ID, c, r, st)
+				}
+			})
+		if res != nil && res.Usage != nil {
+			usage.PromptTokens += res.Usage.PromptTokens
+			usage.CompletionTokens += res.Usage.CompletionTokens
+			usage.EstimatedCost += res.Usage.EstimatedCost
+		}
+		if err != nil {
+			s.recordUsage(p.User.ID, &p.Assistant.ID, p.Model, "chat", usage)
+			return err
+		}
+		if len(res.ToolCalls) == 0 || round >= maxToolRounds {
+			break
+		}
+		msgs = append(msgs, provider.Message{Role: "assistant", Content: res.Content, ToolCalls: res.ToolCalls})
+		for _, call := range res.ToolCalls {
+			step, text := s.runTool(ctx, sys, call)
+			s.addStep(g, ts, step)
+			msgs = append(msgs, provider.Message{Role: "tool", ToolCallID: call.ID, Content: text})
+		}
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+	}
+	s.recordUsage(p.User.ID, &p.Assistant.ID, p.Model, "chat", usage)
+	return nil
+}
+
+func (s *Service) addStep(g *Generation, ts *turnState, step store.ToolStep) {
+	ts.mu.Lock()
+	ts.steps = append(ts.steps, step)
+	steps := append([]store.ToolStep{}, ts.steps...)
+	ts.mu.Unlock()
+	g.emit(Event{Type: "tool", Data: steps})
+}
+
+func (s *Service) recordUsage(userID int64, msgID *string, m *store.Model, kind string, u provider.Usage) {
+	if u.PromptTokens == 0 && u.CompletionTokens == 0 {
+		return
+	}
+	cost := u.EstimatedCost * 100 // provider-reported dollars → cents
+	if cost == 0 {
+		cost = (float64(u.PromptTokens)*m.InputCentsPerMTok + float64(u.CompletionTokens)*m.OutputCentsPerMTok) / 1e6
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if err := s.Store.RecordUsage(ctx, store.UsageRow{UserID: userID, MessageID: msgID, ModelName: m.Name, Kind: kind,
+		PromptTokens: u.PromptTokens, CompletionTokens: u.CompletionTokens, CostCents: cost}); err != nil {
+		s.Log.Error("record usage", "err", err)
+	}
+}
+
+func countUser(msgs []*store.Message) int {
+	n := 0
+	for _, m := range msgs {
+		if m.Role == "user" {
+			n++
+		}
+	}
+	return n
+}
+
+func (s *Service) systemPrompt(p StartParams, sys store.SystemSettings, useTools bool, extra []string) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "You are a helpful assistant. Today is %s. Format replies with Markdown where it helps readability.",
+		time.Now().Format("Monday, January 2, 2006"))
+	if useTools {
+		b.WriteString(" You can search the web and read web pages with the provided tools. Use them when the question needs current or specific information you don't reliably know. Cite sources as Markdown links.")
+	}
+	custom := strings.TrimSpace(p.Conv.SystemPrompt)
+	if custom == "" {
+		custom = strings.TrimSpace(p.User.Settings.SystemPrompt)
+	}
+	if custom != "" {
+		b.WriteString("\n\n")
+		b.WriteString(custom)
+	}
+	for _, e := range extra {
+		b.WriteString("\n\n")
+		b.WriteString(e)
+	}
+	return b.String()
+}
+
+// buildMessages turns the conversation path into provider messages, trimming
+// the oldest turns when the history would overflow the model's context.
+func (s *Service) buildMessages(p StartParams, sys store.SystemSettings, history []*store.Message, extraSystem, fetched []string, useTools bool) []provider.Message {
+	userTurnsFromEnd := 0
+	var out []provider.Message
+	for i := len(history) - 1; i >= 0; i-- {
+		m := history[i]
+		switch m.Role {
+		case "assistant":
+			if strings.TrimSpace(m.Content) == "" {
+				continue
+			}
+			out = append(out, provider.Message{Role: "assistant", Content: m.Content})
+		case "user":
+			userTurnsFromEnd++
+			text := m.Content
+			if i == len(history)-1 && len(fetched) > 0 {
+				text += "\n\n" + strings.Join(fetched, "\n\n")
+			}
+			out = append(out, s.userMessage(m, text, p.Model.SupportsVision && userTurnsFromEnd <= imageTurns))
+		}
+	}
+	// Reverse to chronological order.
+	for i, j := 0, len(out)-1; i < j; i, j = i+1, j-1 {
+		out[i], out[j] = out[j], out[i]
+	}
+	out = trimToBudget(out, p.Model.ContextLength)
+	sysMsg := provider.Message{Role: "system", Content: s.systemPrompt(p, sys, useTools, extraSystem)}
+	return append([]provider.Message{sysMsg}, out...)
+}
+
+func (s *Service) userMessage(m *store.Message, text string, withImages bool) provider.Message {
+	var files []string
+	var images []provider.Part
+	for _, a := range m.Attachments {
+		switch a.Kind {
+		case "file":
+			files = append(files, fmt.Sprintf("<file name=%q>\n%s\n</file>", a.Filename, a.ExtractedText))
+		case "image":
+			if !withImages {
+				files = append(files, fmt.Sprintf("[image attached: %s]", a.Filename))
+				continue
+			}
+			data, err := os.ReadFile(filepath.Join(s.UploadsDir, a.Path))
+			if err != nil {
+				files = append(files, fmt.Sprintf("[image unavailable: %s]", a.Filename))
+				continue
+			}
+			images = append(images, provider.Part{Type: "image_url", ImageURL: &provider.ImageURL{
+				URL: "data:" + a.Mime + ";base64," + base64.StdEncoding.EncodeToString(data)}})
+		}
+	}
+	if len(files) > 0 {
+		text = strings.Join(files, "\n\n") + "\n\n" + text
+	}
+	if len(images) == 0 {
+		return provider.Message{Role: "user", Content: text}
+	}
+	parts := append([]provider.Part{{Type: "text", Text: text}}, images...)
+	return provider.Message{Role: "user", Content: parts}
+}
+
+// trimToBudget drops the oldest messages until the estimated token count
+// (≈4 chars per token, images ≈1000 tokens) fits 75% of the context window.
+// The latest message is always kept.
+func trimToBudget(msgs []provider.Message, contextLen int) []provider.Message {
+	if contextLen <= 0 {
+		contextLen = 32_000
+	}
+	budget := contextLen * 3 / 4
+	est := func(m provider.Message) int {
+		switch c := m.Content.(type) {
+		case string:
+			return len(c)/4 + 8
+		case []provider.Part:
+			n := 8
+			for _, p := range c {
+				if p.Type == "image_url" {
+					n += 1000
+				} else {
+					n += len(p.Text) / 4
+				}
+			}
+			return n
+		}
+		return 8
+	}
+	total := 0
+	for _, m := range msgs {
+		total += est(m)
+	}
+	for len(msgs) > 1 && total > budget {
+		total -= est(msgs[0])
+		msgs = msgs[1:]
+	}
+	// Don't start the history with an assistant reply.
+	for len(msgs) > 1 && msgs[0].Role == "assistant" {
+		msgs = msgs[1:]
+	}
+	return msgs
+}
+
+var urlRe = regexp.MustCompile(`https?://[^\s<>()"'\x60\]\[]+`)
+
+func extractURLs(text string, max int) []string {
+	var out []string
+	seen := map[string]bool{}
+	for _, u := range urlRe.FindAllString(text, -1) {
+		u = strings.TrimRight(u, ".,;:!?")
+		if !seen[u] {
+			seen[u] = true
+			out = append(out, u)
+		}
+		if len(out) >= max {
+			break
+		}
+	}
+	return out
+}
+
+func searchQueryFrom(text string) string {
+	text = strings.Join(strings.Fields(urlRe.ReplaceAllString(text, "")), " ")
+	if len(text) > 300 {
+		text = textextract.Truncate(text, 300)
+		text = strings.TrimSuffix(text, "\n\n[…truncated]")
+	}
+	return text
+}
+
+// --- tools ---
+
+func toolDefs(fetchEnabled bool) []provider.Tool {
+	tools := []provider.Tool{{Type: "function", Function: provider.FunctionDef{
+		Name:        "web_search",
+		Description: "Search the web. Returns titles, URLs and snippets of the top results.",
+		Parameters:  json.RawMessage(`{"type":"object","properties":{"query":{"type":"string","description":"Search query"}},"required":["query"]}`),
+	}}}
+	if fetchEnabled {
+		tools = append(tools, provider.Tool{Type: "function", Function: provider.FunctionDef{
+			Name:        "fetch_url",
+			Description: "Fetch a web page or PDF and return its main text as Markdown. Use after web_search to read a promising result.",
+			Parameters:  json.RawMessage(`{"type":"object","properties":{"url":{"type":"string","description":"Absolute http(s) URL"}},"required":["url"]}`),
+		}})
+	}
+	return tools
+}
+
+func (s *Service) runTool(ctx context.Context, sys store.SystemSettings, call provider.ToolCall) (store.ToolStep, string) {
+	var args struct {
+		Query string `json:"query"`
+		URL   string `json:"url"`
+	}
+	if err := json.Unmarshal([]byte(call.Function.Arguments), &args); err != nil {
+		return store.ToolStep{Tool: call.Function.Name, Error: "bad arguments"}, "Error: arguments were not valid JSON."
+	}
+	switch call.Function.Name {
+	case "web_search":
+		return s.runSearch(ctx, sys, args.Query)
+	case "fetch_url":
+		if !sys.FetchEnabled {
+			return store.ToolStep{Tool: "fetch_url", Input: args.URL, Error: "disabled"}, "Error: fetching is disabled."
+		}
+		step, text := s.runFetch(ctx, args.URL)
+		if text == "" {
+			text = "Error: " + step.Error
+		}
+		return step, text
+	}
+	return store.ToolStep{Tool: call.Function.Name, Error: "unknown tool"}, "Error: unknown tool."
+}
+
+func (s *Service) runSearch(ctx context.Context, sys store.SystemSettings, q string) (store.ToolStep, string) {
+	step := store.ToolStep{Tool: "web_search", Input: q}
+	results, err := s.search(sys).Search(ctx, q, sys.SearchResults)
+	if err != nil {
+		step.Error = err.Error()
+		return step, "Error: web search failed: " + err.Error()
+	}
+	for _, r := range results {
+		step.Sources = append(step.Sources, store.Source{Title: r.Title, URL: r.URL})
+	}
+	return step, search.Format(results)
+}
+
+func (s *Service) runFetch(ctx context.Context, u string) (store.ToolStep, string) {
+	step := store.ToolStep{Tool: "fetch_url", Input: u}
+	page, err := s.Fetcher.Fetch(ctx, u)
+	if err != nil {
+		step.Error = err.Error()
+		return step, ""
+	}
+	title := page.Title
+	if title == "" {
+		title = page.URL
+	}
+	step.Sources = []store.Source{{Title: title, URL: page.URL}}
+	return step, fmt.Sprintf("<webpage url=%q title=%q>\n%s\n</webpage>", page.URL, page.Title, page.Content)
+}
+
+// --- titles ---
+
+func (s *Service) makeTitle(p StartParams, first *store.Message, sys store.SystemSettings, g *Generation) {
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancel()
+	model := p.Model
+	if sys.TitleModelID != 0 {
+		if m, err := s.Store.GetModel(ctx, sys.TitleModelID); err == nil && m.Usable(sys.ZDROnly) {
+			model = m
+		}
+	}
+	title := fallbackTitle(first.Content, first.Attachments)
+	if prov := s.Providers[model.Provider]; prov != nil {
+		if key, err := s.APIKey(ctx, model.Provider); err == nil {
+			text := textextract.Truncate(first.Content, 2000)
+			res, err := prov.ChatStream(ctx, key, provider.ChatRequest{
+				Model: model.Name,
+				// Generous: reasoning models spend tokens thinking before the title.
+				MaxTokens: 1024,
+				Messages: []provider.Message{
+					{Role: "system", Content: "Write a short title (2 to 6 words) for a chat that begins with the user's message below. Reply with the title only: no quotes, no trailing punctuation."},
+					{Role: "user", Content: text},
+				},
+			}, func(provider.Delta) {})
+			if err == nil {
+				if res.Usage != nil {
+					s.recordUsage(p.User.ID, nil, model, "title", *res.Usage)
+				}
+				if t := cleanTitle(res.Content); t != "" {
+					title = t
+				} else {
+					s.Log.Debug("title model returned no text; using fallback", "model", model.Name)
+				}
+			} else {
+				s.Log.Debug("title generation failed", "err", err)
+			}
+		}
+	}
+	if err := s.Store.SetTitleIfEmpty(ctx, p.Conv.ID, title); err != nil {
+		s.Log.Error("save title", "err", err)
+		return
+	}
+	g.emit(Event{Type: "title", Data: title})
+}
+
+var thinkRe = regexp.MustCompile(`(?s)<think>.*?</think>`)
+
+func cleanTitle(s string) string {
+	s = thinkRe.ReplaceAllString(s, "")
+	s = strings.TrimSpace(strings.Split(strings.TrimSpace(s), "\n")[0])
+	s = strings.Trim(s, "\"'`*#. ")
+	s = strings.TrimPrefix(s, "Title: ")
+	if len([]rune(s)) > 80 {
+		s = string([]rune(s)[:80])
+	}
+	return s
+}
+
+func fallbackTitle(content string, atts []*store.Attachment) string {
+	t := strings.Join(strings.Fields(content), " ")
+	if t == "" && len(atts) > 0 {
+		t = atts[0].Filename
+	}
+	if r := []rune(t); len(r) > 50 {
+		t = string(r[:50]) + "…"
+	}
+	if t == "" {
+		t = "New chat"
+	}
+	return t
+}

@@ -1,0 +1,294 @@
+package store
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"strings"
+)
+
+// SystemSettings are admin-controlled and apply to every user.
+type SystemSettings struct {
+	ZDROnly          bool   `json:"zdr_only"`
+	WebSearchEnabled bool   `json:"web_search_enabled"`
+	SearxngURL       string `json:"searxng_url"`
+	SearchResults    int    `json:"search_results"`
+	SafeSearch       int    `json:"safe_search"` // 0 off, 1 moderate, 2 strict
+	FetchEnabled     bool   `json:"fetch_enabled"`
+	TitleModelID     int64  `json:"title_model_id"`
+	DefaultModelID   int64  `json:"default_model_id"`
+}
+
+func DefaultSystemSettings() SystemSettings {
+	return SystemSettings{
+		ZDROnly:          true,
+		WebSearchEnabled: false,
+		SearxngURL:       "http://searxng:8080",
+		SearchResults:    6,
+		SafeSearch:       1,
+		FetchEnabled:     true,
+	}
+}
+
+func (s *Store) GetSystemSettings(ctx context.Context) (SystemSettings, error) {
+	st := DefaultSystemSettings()
+	var raw string
+	err := s.DB.QueryRowContext(ctx, `SELECT value FROM settings WHERE key = 'system'`).Scan(&raw)
+	if errors.Is(err, sql.ErrNoRows) {
+		return st, nil
+	}
+	if err != nil {
+		return st, err
+	}
+	err = json.Unmarshal([]byte(raw), &st)
+	return st, err
+}
+
+func (s *Store) SetSystemSettings(ctx context.Context, st SystemSettings) error {
+	b, _ := json.Marshal(st)
+	_, err := s.DB.ExecContext(ctx, `INSERT INTO settings(key, value) VALUES ('system', ?)
+		ON CONFLICT(key) DO UPDATE SET value = excluded.value`, string(b))
+	return err
+}
+
+// --- providers ---
+
+type ProviderKey struct {
+	ID        string
+	KeyEnc    []byte
+	Last4     string
+	UpdatedAt int64
+}
+
+func (s *Store) GetProviderKey(ctx context.Context, id string) (*ProviderKey, error) {
+	var p ProviderKey
+	err := s.DB.QueryRowContext(ctx, `SELECT id, api_key_enc, api_key_last4, updated_at FROM providers WHERE id = ?`, id).
+		Scan(&p.ID, &p.KeyEnc, &p.Last4, &p.UpdatedAt)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, ErrNotFound
+	}
+	if err != nil {
+		return nil, err
+	}
+	if len(p.KeyEnc) == 0 {
+		return nil, ErrNotFound
+	}
+	return &p, nil
+}
+
+func (s *Store) SetProviderKey(ctx context.Context, id string, enc []byte, last4 string) error {
+	_, err := s.DB.ExecContext(ctx, `INSERT INTO providers(id, api_key_enc, api_key_last4, updated_at) VALUES (?, ?, ?, ?)
+		ON CONFLICT(id) DO UPDATE SET api_key_enc = excluded.api_key_enc, api_key_last4 = excluded.api_key_last4, updated_at = excluded.updated_at`,
+		id, enc, last4, now())
+	return err
+}
+
+func (s *Store) DeleteProviderKey(ctx context.Context, id string) error {
+	_, err := s.DB.ExecContext(ctx, `DELETE FROM providers WHERE id = ?`, id)
+	return err
+}
+
+// --- models ---
+
+type Model struct {
+	ID                 int64   `json:"id"`
+	Provider           string  `json:"provider"`
+	Name               string  `json:"name"`
+	DisplayName        string  `json:"display_name"`
+	Description        string  `json:"description"`
+	Enabled            bool    `json:"enabled"`
+	ZDR                bool    `json:"zdr"`
+	Available          bool    `json:"available"`
+	Deprecated         bool    `json:"deprecated"`
+	ReplacedBy         string  `json:"replaced_by"`
+	SupportsTools      bool    `json:"supports_tools"`
+	SupportsVision     bool    `json:"supports_vision"`
+	ContextLength      int     `json:"context_length"`
+	InputCentsPerMTok  float64 `json:"input_cents_per_mtok"`
+	OutputCentsPerMTok float64 `json:"output_cents_per_mtok"`
+	Flag               string  `json:"flag"`
+	SyncedAt           int64   `json:"synced_at"`
+}
+
+// Label is what users see.
+func (m *Model) Label() string {
+	if m.DisplayName != "" {
+		return m.DisplayName
+	}
+	if i := strings.LastIndex(m.Name, "/"); i >= 0 {
+		return m.Name[i+1:]
+	}
+	return m.Name
+}
+
+// Usable reports whether users may chat with the model under the given policy.
+func (m *Model) Usable(zdrOnly bool) bool {
+	return m.Enabled && m.Available && (m.ZDR || !zdrOnly)
+}
+
+const modelCols = `id, provider, name, display_name, description, enabled, zdr, available, deprecated, replaced_by,
+	supports_tools, supports_vision, context_length, input_cents_per_mtok, output_cents_per_mtok, flag, synced_at`
+
+func scanModel(row interface{ Scan(...any) error }) (*Model, error) {
+	var m Model
+	err := row.Scan(&m.ID, &m.Provider, &m.Name, &m.DisplayName, &m.Description, &m.Enabled, &m.ZDR, &m.Available,
+		&m.Deprecated, &m.ReplacedBy, &m.SupportsTools, &m.SupportsVision, &m.ContextLength, &m.InputCentsPerMTok, &m.OutputCentsPerMTok,
+		&m.Flag, &m.SyncedAt)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, ErrNotFound
+	}
+	return &m, err
+}
+
+func (s *Store) ListModels(ctx context.Context) ([]*Model, error) {
+	rows, err := s.DB.QueryContext(ctx, `SELECT `+modelCols+` FROM models ORDER BY enabled DESC, name`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []*Model
+	for rows.Next() {
+		m, err := scanModel(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, m)
+	}
+	return out, rows.Err()
+}
+
+func (s *Store) GetModel(ctx context.Context, id int64) (*Model, error) {
+	return scanModel(s.DB.QueryRowContext(ctx, `SELECT `+modelCols+` FROM models WHERE id = ?`, id))
+}
+
+// SyncedModel is what a provider reports about a model during sync.
+type SyncedModel struct {
+	Name               string
+	Description        string
+	ZDR                bool
+	Deprecated         bool
+	ReplacedBy         string
+	SupportsVision     bool
+	SupportsTools      bool
+	ContextLength      int
+	InputCentsPerMTok  float64
+	OutputCentsPerMTok float64
+}
+
+type SyncResult struct {
+	Total        int      `json:"total"`
+	Added        int      `json:"added"`
+	AutoDisabled []string `json:"auto_disabled"`
+}
+
+// SyncModels upserts the provider's model list. Enabled models that lost ZDR
+// (when zdrOnly) or disappeared are disabled and flagged.
+func (s *Store) SyncModels(ctx context.Context, provider string, list []SyncedModel, zdrOnly bool) (SyncResult, error) {
+	var res SyncResult
+	res.AutoDisabled = []string{}
+	t := now()
+	err := s.tx(ctx, func(tx *sql.Tx) error {
+		var before int
+		if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM models WHERE provider = ?`, provider).Scan(&before); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, `UPDATE models SET available = 0 WHERE provider = ?`, provider); err != nil {
+			return err
+		}
+		for _, m := range list {
+			// Capability flags come from provider tags for new models only;
+			// afterwards they're the admin's to adjust.
+			_, err := tx.ExecContext(ctx, `INSERT INTO models (provider, name, description, zdr, available, deprecated, replaced_by,
+					supports_vision, supports_tools, context_length, input_cents_per_mtok, output_cents_per_mtok, synced_at)
+				VALUES (?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?)
+				ON CONFLICT(provider, name) DO UPDATE SET description = excluded.description, zdr = excluded.zdr, available = 1,
+					deprecated = excluded.deprecated, replaced_by = excluded.replaced_by, context_length = excluded.context_length,
+					input_cents_per_mtok = excluded.input_cents_per_mtok, output_cents_per_mtok = excluded.output_cents_per_mtok,
+					synced_at = excluded.synced_at`,
+				provider, m.Name, m.Description, boolInt(m.ZDR), boolInt(m.Deprecated), m.ReplacedBy, boolInt(m.SupportsVision),
+				boolInt(m.SupportsTools), m.ContextLength, m.InputCentsPerMTok, m.OutputCentsPerMTok, t)
+			if err != nil {
+				return err
+			}
+		}
+		res.Total = len(list)
+		var after int
+		if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM models WHERE provider = ?`, provider).Scan(&after); err != nil {
+			return err
+		}
+		res.Added = after - before
+		// Auto-disable enabled models that are gone, or no longer ZDR under a ZDR-only policy.
+		rows, err := tx.QueryContext(ctx, `SELECT id, name, available, zdr FROM models WHERE provider = ? AND enabled = 1
+			AND (available = 0 OR (zdr = 0 AND ?))`, provider, boolInt(zdrOnly))
+		if err != nil {
+			return err
+		}
+		type dis struct {
+			id   int64
+			flag string
+		}
+		var disable []dis
+		for rows.Next() {
+			var id int64
+			var name string
+			var avail, zdr bool
+			if err := rows.Scan(&id, &name, &avail, &zdr); err != nil {
+				rows.Close()
+				return err
+			}
+			flag := "lost_zdr"
+			if !avail {
+				flag = "unavailable"
+			}
+			disable = append(disable, dis{id, flag})
+			res.AutoDisabled = append(res.AutoDisabled, name)
+		}
+		rows.Close()
+		for _, d := range disable {
+			if _, err := tx.ExecContext(ctx, `UPDATE models SET enabled = 0, flag = ? WHERE id = ?`, d.flag, d.id); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	return res, err
+}
+
+type ModelPatch struct {
+	Enabled        *bool
+	DisplayName    *string
+	SupportsTools  *bool
+	SupportsVision *bool
+}
+
+func (s *Store) UpdateModel(ctx context.Context, id int64, p ModelPatch) error {
+	sets, args := []string{}, []any{}
+	if p.Enabled != nil {
+		sets, args = append(sets, "enabled = ?"), append(args, boolInt(*p.Enabled))
+		if *p.Enabled {
+			sets = append(sets, "flag = ''")
+		}
+	}
+	if p.DisplayName != nil {
+		sets, args = append(sets, "display_name = ?"), append(args, *p.DisplayName)
+	}
+	if p.SupportsTools != nil {
+		sets, args = append(sets, "supports_tools = ?"), append(args, boolInt(*p.SupportsTools))
+	}
+	if p.SupportsVision != nil {
+		sets, args = append(sets, "supports_vision = ?"), append(args, boolInt(*p.SupportsVision))
+	}
+	if len(sets) == 0 {
+		return nil
+	}
+	args = append(args, id)
+	res, err := s.DB.ExecContext(ctx, `UPDATE models SET `+strings.Join(sets, ", ")+` WHERE id = ?`, args...)
+	return affected(res, err)
+}
+
+// DisableNonZDR disables every enabled non-ZDR model (used when ZDR-only is switched on).
+func (s *Store) DisableNonZDR(ctx context.Context) error {
+	_, err := s.DB.ExecContext(ctx, `UPDATE models SET enabled = 0, flag = 'not_zdr' WHERE enabled = 1 AND zdr = 0`)
+	return err
+}

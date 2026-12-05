@@ -1,0 +1,82 @@
+# CougarChat stack: Caddy (HTTPS) → app → SearXNG, for your home network.
+# The server needs only this file, .env, secrets/cougarchat_secret and
+# update.sh; everything else comes from images that CI tests, scans and
+# promotes to :stable. Setup: README.md → "Deploy".
+#
+# Only Caddy publishes ports (80/443 on the LAN). Don't forward them on your
+# router: the certificate is issued via DNS, so nothing needs to be reachable
+# from the internet.
+name: cougarchat
+
+services:
+  cougarchat:
+    image: ${COUGARCHAT_IMAGE:-ghcr.io/OWNER/cougarchat:stable}
+    restart: unless-stopped
+    environment:
+      COUGARCHAT_SECRET_KEY_FILE: /run/secrets/cougarchat_secret
+      COUGARCHAT_COOKIE_SECURE: "true" # served over HTTPS by Caddy
+      TZ: ${TZ:-UTC}
+    secrets:
+      - cougarchat_secret
+    volumes:
+      - cougarchat-data:/data
+    read_only: true
+    tmpfs:
+      - /tmp
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    depends_on:
+      - searxng
+
+  searxng:
+    # Built by CI from deploy/searxng (official image + our settings.yml).
+    image: ${SEARXNG_IMAGE:-ghcr.io/OWNER/cougarchat-searxng:stable}
+    restart: unless-stopped
+    environment:
+      SEARXNG_SECRET: ${SEARXNG_SECRET:?set SEARXNG_SECRET in .env}
+      SEARXNG_BASE_URL: http://searxng:8080/
+      SEARXNG_CONTACT_URL: ${SEARXNG_CONTACT_URL:-false}
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    cap_add: # the entrypoint starts as root and drops to the searxng user
+      - CHOWN
+      - SETGID
+      - SETUID
+
+  caddy:
+    # Built by CI from deploy/caddy (Caddy + deSEC DNS plugin + our Caddyfile).
+    image: ${CADDY_IMAGE:-ghcr.io/OWNER/cougarchat-caddy:stable}
+    restart: unless-stopped
+    environment:
+      COUGARCHAT_HOST: ${COUGARCHAT_HOST:?set COUGARCHAT_HOST in .env}
+      DESEC_TOKEN: ${DESEC_TOKEN:?set DESEC_TOKEN in .env}
+      ACME_CHALLENGE_DOMAIN: ${ACME_CHALLENGE_DOMAIN:?set ACME_CHALLENGE_DOMAIN in .env}
+    ports:
+      - "80:8080"
+      - "443:8443"
+      - "443:8443/udp" # HTTP/3
+    volumes:
+      - caddy-data:/data # certificates and ACME account; keep this volume
+      - caddy-config:/config
+    read_only: true
+    tmpfs:
+      - /tmp
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    depends_on:
+      - cougarchat
+
+secrets:
+  cougarchat_secret:
+    file: ./secrets/cougarchat_secret
+
+volumes:
+  cougarchat-data:
+  caddy-data:
+  caddy-config:
