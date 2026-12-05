@@ -53,7 +53,7 @@ deploy/secrets/cougarchat_secret:
 
 # Caddy isn't started locally, but compose still requires its settings.
 deploy/.env.local:
-	printf 'SEARXNG_SECRET=%s\nTZ=%s\nCOUGARCHAT_HOST=localhost\nDESEC_TOKEN=unused-locally\nACME_CHALLENGE_DOMAIN=unused.invalid\nSEARXNG_CONTACT_URL=http://localhost\n' "$$(openssl rand -hex 32)" "$$(readlink /etc/localtime | sed 's|.*zoneinfo/||')" > $@
+	printf 'SEARXNG_SECRET=%s\nTZ=%s\nCOUGARCHAT_HOST=localhost\nDESEC_TOKEN=unused-locally\nACME_CHALLENGE_DOMAIN=unused.invalid\n' "$$(openssl rand -hex 32)" "$$(readlink /etc/localtime | sed 's|.*zoneinfo/||')" > $@
 
 docker:
 	docker buildx build --platform linux/amd64,linux/arm64 --build-arg VERSION=$(VERSION) -t cougarchat:$(VERSION) .

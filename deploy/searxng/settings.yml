@@ -13,6 +13,13 @@ use_default_settings:
       - lingva
       - mymemory translated
       - currency
+      # Their summaries come back as SearXNG "infoboxes", which CougarChat
+      # doesn't pass to the model; Wikipedia pages still appear as normal
+      # results from the other engines.
+      - wikipedia
+      - wikidata
+      # Map search (unused); it also needs a contact URL and fails without one.
+      - openstreetmap
 
 # Engines SearXNG ships disabled that we want on (merged by name with the
 # defaults above).
@@ -32,10 +39,8 @@ general:
   # can reach it), the endpoint only exposes per-engine timings and counts,
   # and SearXNG offers no environment override for this setting.
   open_metrics: "cougarchat-internal"
-  # Wikipedia/Wikidata engines need a contact URL (sent to Wikimedia in the
-  # User-Agent). Set SEARXNG_CONTACT_URL in .env (e.g. your repo URL, or
-  # http://localhost) to enable them -- never a personal email. Other engines
-  # work without it.
+  # No contact info in outgoing requests (the Wikimedia engines that need it
+  # are removed above).
   contact_url: false
 
 server:
