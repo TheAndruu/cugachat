@@ -69,6 +69,17 @@ type Usage struct {
 	PromptTokens     int     `json:"prompt_tokens"`
 	CompletionTokens int     `json:"completion_tokens"`
 	EstimatedCost    float64 `json:"estimated_cost"` // dollars, if the provider reports it
+	PromptDetails    *struct {
+		CachedTokens int `json:"cached_tokens"`
+	} `json:"prompt_tokens_details"`
+}
+
+// CachedTokens is how many prompt tokens were served from the provider's cache.
+func (u Usage) CachedTokens() int {
+	if u.PromptDetails == nil {
+		return 0
+	}
+	return min(u.PromptDetails.CachedTokens, u.PromptTokens)
 }
 
 // Delta is one streamed increment.

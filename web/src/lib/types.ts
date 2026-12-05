@@ -118,6 +118,8 @@ export interface AdminModel {
   context_length: number;
   input_cents_per_mtok: number;
   output_cents_per_mtok: number;
+  discount: number;
+  cached_input_cents_per_mtok: number;
   flag: string;
   synced_at: number;
 }
@@ -141,4 +143,19 @@ export interface UsageRow {
   prompt_tokens: number;
   completion_tokens: number;
   cost_cents: number;
+}
+
+export interface EngineStats {
+  name: string;
+  enabled: boolean;
+  requests: number;
+  results: number; // typical (median) per search
+  seconds: number; // typical (median) per search
+  reliability: number; // percent
+  errors: { kind: string; message: string; percent: number }[];
+}
+
+export interface SearchStats {
+  engines: EngineStats[];
+  metrics_available: boolean;
 }

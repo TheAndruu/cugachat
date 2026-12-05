@@ -374,6 +374,25 @@ func (s *Server) adminTestSearch(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, results)
 }
 
+// adminSearchStats reports per-engine health from SearXNG (bundled instance:
+// counts since it last started).
+func (s *Server) adminSearchStats(w http.ResponseWriter, r *http.Request) {
+	st, err := s.Store.GetSystemSettings(r.Context())
+	if err != nil {
+		s.internalError(w, r, err)
+		return
+	}
+	if u := r.URL.Query().Get("searxng_url"); u != "" {
+		st.SearxngURL = u
+	}
+	stats, err := (&search.SearXNG{BaseURL: st.SearxngURL}).Stats(r.Context())
+	if err != nil {
+		writeError(w, http.StatusBadGateway, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, stats)
+}
+
 // --- usage ---
 
 func (s *Server) adminUsage(w http.ResponseWriter, r *http.Request) {

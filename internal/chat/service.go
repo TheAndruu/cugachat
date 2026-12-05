@@ -258,9 +258,9 @@ func (s *Service) recordUsage(userID int64, msgID *string, m *store.Model, kind 
 	if u.PromptTokens == 0 && u.CompletionTokens == 0 {
 		return
 	}
-	cost := u.EstimatedCost * 100 // provider-reported dollars → cents
+	cost := u.EstimatedCost * 100 // provider-reported dollars → cents (what's actually billed)
 	if cost == 0 {
-		cost = (float64(u.PromptTokens)*m.InputCentsPerMTok + float64(u.CompletionTokens)*m.OutputCentsPerMTok) / 1e6
+		cost = estimateCostCents(m, u)
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
@@ -571,4 +571,16 @@ func fallbackTitle(content string, atts []*store.Attachment) string {
 		t = "New chat"
 	}
 	return t
+}
+
+// estimateCostCents prices usage from the synced (discounted) model prices, for
+// when the provider doesn't report a cost itself.
+func estimateCostCents(m *store.Model, u provider.Usage) float64 {
+	cached := u.CachedTokens()
+	cachedPrice := m.CachedInputCentsPerMTok
+	if cachedPrice == 0 {
+		cachedPrice = m.InputCentsPerMTok
+	}
+	return (float64(u.PromptTokens-cached)*m.InputCentsPerMTok + float64(cached)*cachedPrice +
+		float64(u.CompletionTokens)*m.OutputCentsPerMTok) / 1e6
 }

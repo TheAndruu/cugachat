@@ -2,6 +2,7 @@ package deepinfra
 
 import (
 	"context"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -50,6 +51,10 @@ func TestListModelsFiltersAndFlags(t *testing.T) {
 			if !m.ZDR || !m.SupportsVision || !m.SupportsTools {
 				t.Errorf("Qwen VL flags wrong: %+v", m)
 			}
+			// List $0.10/$0.60 per 1M with 50% off: show what's actually charged.
+			if !near(m.InputCentsPerMTok, 5) || !near(m.OutputCentsPerMTok, 30) || !near(m.CachedInputCentsPerMTok, 0.5) || m.Discount != 0.5 {
+				t.Errorf("Qwen VL discounted prices wrong: %+v", m)
+			}
 		case "zai-org/GLM-4.7-Flash":
 			if !m.ZDR || m.SupportsVision || !m.SupportsTools || m.InputCentsPerMTok <= 0 || m.ContextLength <= 0 {
 				t.Errorf("GLM flags wrong: %+v", m)
@@ -61,3 +66,5 @@ func TestListModelsFiltersAndFlags(t *testing.T) {
 		}
 	}
 }
+
+func near(a, b float64) bool { return math.Abs(a-b) < 1e-9 }

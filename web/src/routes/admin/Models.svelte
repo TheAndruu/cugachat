@@ -115,7 +115,9 @@
 
   function price(c: number) {
     const d = c / 100;
-    return d === 0 ? '—' : '$' + (d < 1 ? d.toFixed(2) : d.toFixed(2));
+    if (d === 0) return '—';
+    // Small prices need more digits: $0.098, $0.003.
+    return '$' + (d >= 1 ? d.toFixed(2) : Number(d.toPrecision(2)).toString());
   }
   function ctx(n: number) {
     return n >= 1000 ? Math.round(n / 1000) + 'k' : String(n || '—');
@@ -226,7 +228,8 @@
                   {#if m.supports_vision}<span class="badge bg-surface-2 text-muted">vision</span>{/if}
                   {#if m.supports_tools}<span class="badge bg-surface-2 text-muted">tools</span>{/if}
                   {#if m.deprecated}<span class="badge bg-surface-2 text-accent">deprecated</span>{/if}
-                  <span class="text-[11px] text-muted">{ctx(m.context_length)} ctx · {price(m.input_cents_per_mtok)} in / {price(m.output_cents_per_mtok)} out per 1M</span>
+                  <span class="text-[11px] text-muted">{ctx(m.context_length)} ctx · {#if m.cached_input_cents_per_mtok}{price(m.cached_input_cents_per_mtok)} cached · {/if}{price(m.input_cents_per_mtok)} in / {price(m.output_cents_per_mtok)} out per 1M</span>
+                  {#if m.discount > 0}<span class="badge bg-accent-soft text-ok" title="DeepInfra discount, already included in the prices shown">{Math.round(m.discount * 100)}% off</span>{/if}
                 </div>
               </button>
               <Toggle

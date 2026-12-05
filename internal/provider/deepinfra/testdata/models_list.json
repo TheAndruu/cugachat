@@ -56,7 +56,7 @@
    "tools"
   ],
   "pricing": {
-   "discount": null,
+   "discount": 0.5,
    "discount_ends_at": null,
    "short": null,
    "full": null,
@@ -64,7 +64,7 @@
    "type": "tokens",
    "cents_per_input_token": 1e-05,
    "cents_per_output_token": 6e-05,
-   "rate_per_input_token_cached": null,
+   "rate_per_input_token_cached": 0.1,
    "rate_per_input_token_cache_write": null,
    "rate_per_service_tier_priority": null,
    "rate_per_service_tier_flex": null,
