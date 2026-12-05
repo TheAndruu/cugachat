@@ -1,0 +1,144 @@
+export interface UserSettings {
+  theme: 'system' | 'light' | 'dark';
+  default_model_id: number;
+  system_prompt: string;
+  web_search: boolean;
+}
+
+export interface User {
+  id: number;
+  username: string;
+  display_name: string;
+  role: 'admin' | 'user';
+  must_change_password: boolean;
+  disabled: boolean;
+  settings: UserSettings;
+  created_at: number;
+}
+
+export interface UserModel {
+  id: number;
+  label: string;
+  name: string;
+  zdr: boolean;
+  supports_vision: boolean;
+  supports_tools: boolean;
+  context_length: number;
+}
+
+export interface Folder {
+  id: number;
+  name: string;
+  sort_order: number;
+}
+
+export interface Conversation {
+  id: string;
+  folder_id: number | null;
+  title: string;
+  model_id: number | null;
+  system_prompt: string;
+  current_leaf_id: string;
+  pinned: boolean;
+  created_at: number;
+  updated_at: number;
+  deleted_at?: number | null;
+}
+
+export interface Source {
+  title: string;
+  url: string;
+}
+
+export interface ToolStep {
+  tool: 'web_search' | 'fetch_url' | string;
+  input: string;
+  sources?: Source[];
+  error?: string;
+}
+
+export interface Attachment {
+  id: string;
+  kind: 'image' | 'file';
+  filename: string;
+  mime: string;
+  size: number;
+  created_at: number;
+}
+
+export type MessageStatus = 'streaming' | 'done' | 'stopped' | 'error' | 'interrupted';
+
+export interface Message {
+  id: string;
+  conversation_id: string;
+  parent_id: string | null;
+  role: 'user' | 'assistant';
+  content: string;
+  reasoning?: string;
+  tool_steps: ToolStep[];
+  status: MessageStatus;
+  error?: string;
+  model_name?: string;
+  web_search: boolean;
+  created_at: number;
+  attachments: Attachment[];
+}
+
+export interface Config {
+  web_search_enabled: boolean;
+  fetch_enabled: boolean;
+  default_model_id: number;
+  zdr_only: boolean;
+  version: string;
+}
+
+export interface SearchHit {
+  conversation_id: string;
+  title: string;
+  message_id?: string;
+  snippet: string;
+  updated_at: number;
+}
+
+// --- admin ---
+
+export interface AdminModel {
+  id: number;
+  provider: string;
+  name: string;
+  display_name: string;
+  description: string;
+  enabled: boolean;
+  zdr: boolean;
+  available: boolean;
+  deprecated: boolean;
+  replaced_by: string;
+  supports_tools: boolean;
+  supports_vision: boolean;
+  context_length: number;
+  input_cents_per_mtok: number;
+  output_cents_per_mtok: number;
+  flag: string;
+  synced_at: number;
+}
+
+export interface SystemSettings {
+  zdr_only: boolean;
+  web_search_enabled: boolean;
+  searxng_url: string;
+  search_results: number;
+  safe_search: number;
+  fetch_enabled: boolean;
+  title_model_id: number;
+  default_model_id: number;
+}
+
+export interface UsageRow {
+  user_id: number;
+  username: string;
+  model_name: string;
+  requests: number;
+  prompt_tokens: number;
+  completion_tokens: number;
+  cost_cents: number;
+}

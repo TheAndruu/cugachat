@@ -1,0 +1,52 @@
+# CougarChat front door: HTTPS for a LAN-only hostname.
+#
+# The certificate comes from Let's Encrypt via the DNS challenge. Your DNS
+# (e.g. Namecheap) has a CNAME from _acme-challenge.<host> to a deSEC name, and
+# Caddy writes the temporary TXT record there with a deSEC token. Let's Encrypt
+# never connects to this machine, so nothing has to be open to the internet.
+#
+# Settings come from the environment (see deploy/.env.example):
+#   COUGARCHAT_HOST        e.g. chat.andrewcuga.com
+#   DESEC_TOKEN            deSEC API token for the challenge name
+#   ACME_CHALLENGE_DOMAIN  e.g. _acme-challenge.yourname.dedyn.io
+#
+# Caddy runs as a non-root user, so it listens on 8080/8443 inside the
+# container; compose maps the host's 80/443 to them.
+{
+	http_port 8080
+	https_port 8443
+	# Redirects are done below, so they point at :443 rather than :8443.
+	auto_https disable_redirects
+	admin off
+	# No ACME account email: Let's Encrypt no longer sends expiry mail, and
+	# nothing personal needs to leave this box.
+}
+
+http:// {
+	handle /caddy-health {
+		respond "ok" 200
+	}
+	handle {
+		redir https://{host}{uri} 308
+	}
+}
+
+{$COUGARCHAT_HOST} {
+	tls {
+		dns desec {
+			token {env.DESEC_TOKEN}
+		}
+		dns_challenge_override_domain {$ACME_CHALLENGE_DOMAIN}
+	}
+
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		-Server
+	}
+
+	# Compress everything except the live reply stream (SSE must not be buffered).
+	@compressible not path /api/generations/*
+	encode @compressible zstd gzip
+
+	reverse_proxy cougarchat:8080
+}

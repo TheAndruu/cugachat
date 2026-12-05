@@ -1,0 +1,11 @@
+[Unit]
+Description=Update CougarChat containers (pull, health-check, roll back on failure)
+Wants=network-online.target
+After=network-online.target docker.service
+Requires=docker.service
+
+[Service]
+Type=oneshot
+# Adjust if you put the deploy files elsewhere.
+WorkingDirectory=/opt/cougarchat
+ExecStart=/opt/cougarchat/update.sh
