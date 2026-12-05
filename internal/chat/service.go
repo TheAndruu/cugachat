@@ -34,7 +34,7 @@ const (
 type Service struct {
 	Store      *store.Store
 	Hub        *Hub
-	Providers  map[string]provider.Provider
+	Providers  *provider.Registry
 	Secrets    *secrets.Box
 	Fetcher    *fetch.Fetcher
 	UploadsDir string
@@ -134,7 +134,7 @@ func (s *Service) generate(ctx context.Context, g *Generation, p StartParams, ts
 	if err != nil {
 		return err
 	}
-	prov := s.Providers[p.Model.Provider]
+	prov := s.Providers.Get(p.Model.Provider)
 	if prov == nil {
 		return fmt.Errorf("unknown provider %q", p.Model.Provider)
 	}
@@ -513,7 +513,7 @@ func (s *Service) makeTitle(p StartParams, first *store.Message, sys store.Syste
 		}
 	}
 	title := fallbackTitle(first.Content, first.Attachments)
-	if prov := s.Providers[model.Provider]; prov != nil {
+	if prov := s.Providers.Get(model.Provider); prov != nil {
 		if key, err := s.APIKey(ctx, model.Provider); err == nil {
 			text := textextract.Truncate(first.Content, 2000)
 			res, err := prov.ChatStream(ctx, key, provider.ChatRequest{

@@ -94,7 +94,7 @@ docker compose logs cougarchat | grep setup_token
 
 Open `https://chat.andrewcuga.com` on a device on your Wi-Fi, paste the setup token and create the admin account. Then, under **Admin**:
 
-1. **Models:** paste your DeepInfra API key, press **Sync**, and enable a few ZDR models. Pick a small, cheap model for chat titles.
+1. **Models:** paste your DeepInfra API key (models sync automatically; **Sync models** refreshes them and their prices), and enable a few ZDR models. Pick a small, cheap model for chat titles.
 2. **Web search:** turn it on. The SearXNG URL is already `http://searxng:8080`; press **Test** to check it. **Show stats** lists each search engine with its reliability, speed and any errors (blocked, timeouts).
 3. **Users:** add each family member. Each one gets a temporary password and chooses their own at first sign-in.
 
@@ -176,4 +176,6 @@ Layout: `cmd/cougarchat` (entry point), `internal/` (`store`, `auth`, `chat`, `p
 
 Configuration is through environment variables: `COUGARCHAT_SECRET_KEY` or `COUGARCHAT_SECRET_KEY_FILE` (required), `COUGARCHAT_DATA_DIR` (default `/data`), `COUGARCHAT_ADDR` (default `:8080`), `COUGARCHAT_COOKIE_SECURE` (`auto`, `true` or `false`), `COUGARCHAT_LOG_LEVEL`, and `TZ`.
 
-Adding another provider later means implementing `provider.Provider`, which needs `ChatStream` and `ListModels`. Most providers can reuse the OpenAI-compatible streaming client.
+### Adding an inference provider
+
+DeepInfra is the only provider today, but the code is set up for more (e.g. OpenRouter). A provider is a package under `internal/provider/` that implements `provider.Provider`: its name and key help (`Info`), streaming chat (`ChatStream`, usually via the shared `provider.OpenAICompat` client) and its model list (`ListModels`, which must only mark a model ZDR when the provider guarantees it). List it in `provider.NewRegistry(...)` in `cmd/cougarchat/main.go`. The admin screen then shows a key card for it, **Sync models** includes it, and its enabled models join the same list everyone picks from.

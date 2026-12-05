@@ -96,12 +96,57 @@ type Result struct {
 	FinishReason string
 }
 
+// Provider is one inference service (DeepInfra today; OpenRouter etc. later).
+// Each provider has its own admin-configured API key and model list; users see
+// the enabled models of every configured provider as one list.
 type Provider interface {
-	ID() string
+	Info() Info
 	// ChatStream streams a completion, calling onDelta for each increment.
 	ChatStream(ctx context.Context, apiKey string, req ChatRequest, onDelta func(Delta)) (*Result, error)
-	// ListModels returns chat models the provider offers.
+	// ListModels returns chat models the provider offers, with ZDR set only
+	// when the provider guarantees zero data retention for that model.
 	ListModels(ctx context.Context, apiKey string) ([]store.SyncedModel, error)
+}
+
+// Info describes a provider for the admin screens.
+type Info struct {
+	ID      string `json:"id"`       // stored with each model and key, e.g. "deepinfra"; never change it
+	Name    string `json:"name"`     // e.g. "DeepInfra"
+	KeyHelp string `json:"key_help"` // where to create an API key
+	ZDRNote string `json:"zdr_note"` // what the provider's ZDR flag means
+}
+
+// Registry holds the providers this build supports, in display order.
+type Registry struct {
+	list []Provider
+	byID map[string]Provider
+}
+
+func NewRegistry(providers ...Provider) *Registry {
+	r := &Registry{byID: map[string]Provider{}}
+	for _, p := range providers {
+		id := p.Info().ID
+		if _, dup := r.byID[id]; dup {
+			panic("duplicate provider " + id)
+		}
+		r.list = append(r.list, p)
+		r.byID[id] = p
+	}
+	return r
+}
+
+// Get returns the provider with the given ID, or nil.
+func (r *Registry) Get(id string) Provider { return r.byID[id] }
+
+// All returns every provider in display order.
+func (r *Registry) All() []Provider { return r.list }
+
+// Name returns a provider's display name, falling back to its ID.
+func (r *Registry) Name(id string) string {
+	if p := r.byID[id]; p != nil {
+		return p.Info().Name
+	}
+	return id
 }
 
 // APIError carries a provider's HTTP error.

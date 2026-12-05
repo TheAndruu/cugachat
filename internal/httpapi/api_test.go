@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -32,11 +33,26 @@ import (
 type fakeProvider struct {
 	mu       sync.Mutex
 	requests []provider.ChatRequest
+	id       string              // default "deepinfra"
+	models   []store.SyncedModel // default: one ZDR model, one partner model
+	listErr  error
 }
 
-func (f *fakeProvider) ID() string { return "deepinfra" }
+func (f *fakeProvider) Info() provider.Info {
+	id := f.id
+	if id == "" {
+		id = "deepinfra"
+	}
+	return provider.Info{ID: id, Name: "Fake " + id}
+}
 
 func (f *fakeProvider) ListModels(context.Context, string) ([]store.SyncedModel, error) {
+	if f.listErr != nil {
+		return nil, f.listErr
+	}
+	if f.models != nil {
+		return f.models, nil
+	}
 	return []store.SyncedModel{{Name: "test/zdr-model", ZDR: true, SupportsTools: true}, {Name: "partner/model", ZDR: false}}, nil
 }
 
@@ -77,6 +93,7 @@ type harness struct {
 	t     *testing.T
 	srv   *httptest.Server
 	fake  *fakeProvider
+	other *fakeProvider
 	token string
 }
 
@@ -90,7 +107,9 @@ func newHarness(t *testing.T) *harness {
 	t.Cleanup(func() { st.Close() })
 	box, _ := secrets.New(strings.Repeat("k", 32))
 	fake := &fakeProvider{}
-	providers := map[string]provider.Provider{"deepinfra": fake}
+	// A second provider, so tests cover more than one; it has no key unless a test adds one.
+	other := &fakeProvider{id: "other", models: []store.SyncedModel{{Name: "other/zdr-model", ZDR: true}}}
+	providers := provider.NewRegistry(fake, other)
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
 	hub := chat.NewHub()
 	s := &Server{
@@ -103,7 +122,7 @@ func newHarness(t *testing.T) *harness {
 		UploadsDir: filepath.Join(dir, "uploads"), BackupsDir: filepath.Join(dir, "backups"), DBPath: filepath.Join(dir, "t.db"),
 	}
 	s.SetSetupToken("setup-token")
-	h := &harness{t: t, srv: httptest.NewServer(s.Handler()), fake: fake}
+	h := &harness{t: t, srv: httptest.NewServer(s.Handler()), fake: fake, other: other}
 	t.Cleanup(h.srv.Close)
 	return h
 }
@@ -178,8 +197,8 @@ func (h *harness) setupAdmin() (*http.Client, int64) {
 	if code := h.do(admin, "POST", "/api/setup", map[string]string{"token": "setup-token", "username": "admin", "password": "long-enough-pw"}, nil); code != 200 {
 		h.t.Fatalf("setup: %d", code)
 	}
-	h.do(admin, "PUT", "/api/admin/provider", map[string]string{"api_key": "test-key-1234"}, nil)
-	var res store.SyncResult
+	h.do(admin, "PUT", "/api/admin/providers/deepinfra", map[string]string{"api_key": "test-key-1234"}, nil)
+	var res SyncSummary
 	if code := h.do(admin, "POST", "/api/admin/models/sync", nil, &res); code != 200 || res.Added != 2 {
 		h.t.Fatalf("sync: %d %+v", code, res)
 	}
@@ -386,5 +405,73 @@ func TestStopAndIsolation(t *testing.T) {
 	// Non-admins can't reach admin endpoints.
 	if code := h.do(kid, "GET", "/api/admin/users", nil, nil); code != 403 {
 		t.Fatalf("kid admin access: %d", code)
+	}
+}
+
+func TestMultipleProviders(t *testing.T) {
+	h := newHarness(t)
+	admin := h.client()
+	h.do(admin, "POST", "/api/setup", map[string]string{"token": "setup-token", "username": "admin", "password": "long-enough-pw"}, nil)
+
+	// Nothing to sync until some provider has a key.
+	if code := h.do(admin, "POST", "/api/admin/models/sync", nil, nil); code != 502 {
+		t.Fatalf("sync without keys: %d", code)
+	}
+	var provs []providerStatus
+	h.do(admin, "GET", "/api/admin/providers", nil, &provs)
+	if len(provs) != 2 || provs[0].ID != "deepinfra" || provs[1].ID != "other" || provs[0].Configured {
+		t.Fatalf("providers %+v", provs)
+	}
+	if code := h.do(admin, "PUT", "/api/admin/providers/nope", map[string]string{"api_key": "test-key-1234"}, nil); code != 404 {
+		t.Fatalf("unknown provider: %d", code)
+	}
+
+	for _, id := range []string{"deepinfra", "other"} {
+		var st providerStatus
+		if code := h.do(admin, "PUT", "/api/admin/providers/"+id, map[string]string{"api_key": "key-for-" + id}, &st); code != 200 || !st.Configured || st.Last4 != id[len(id)-4:] {
+			t.Fatalf("set key %s: %d %+v", id, code, st)
+		}
+	}
+	var res SyncSummary
+	if code := h.do(admin, "POST", "/api/admin/models/sync", nil, &res); code != 200 || res.Total != 3 || len(res.Failed) != 0 {
+		t.Fatalf("sync both: %d %+v", code, res)
+	}
+
+	// Enable a ZDR model from each provider: users get one combined list.
+	var models []store.Model
+	h.do(admin, "GET", "/api/admin/models", nil, &models)
+	for _, m := range models {
+		if m.ZDR {
+			h.do(admin, "PATCH", fmt.Sprintf("/api/admin/models/%d", m.ID), map[string]bool{"enabled": true}, nil)
+		}
+	}
+	userModels := func() []string {
+		var ms []userModel
+		h.do(admin, "GET", "/api/models", nil, &ms)
+		var names []string
+		for _, m := range ms {
+			names = append(names, m.Name)
+		}
+		return names
+	}
+	if got := userModels(); len(got) != 2 {
+		t.Fatalf("user models %v", got)
+	}
+
+	// One provider failing doesn't stop the others.
+	h.other.listErr = errors.New("boom")
+	if code := h.do(admin, "POST", "/api/admin/models/sync", nil, &res); code != 200 || res.Total != 2 || res.Failed["Fake other"] == "" {
+		t.Fatalf("partial sync: %d %+v", code, res)
+	}
+	if got := userModels(); len(got) != 2 {
+		t.Fatalf("a failed sync must leave models alone: %v", got)
+	}
+
+	// Without its key, a provider's models are hidden from users (not deleted).
+	if code := h.do(admin, "DELETE", "/api/admin/providers/other", nil, nil); code != 204 {
+		t.Fatalf("delete key: %d", code)
+	}
+	if got := userModels(); len(got) != 1 || got[0] != "test/zdr-model" {
+		t.Fatalf("after removing key: %v", got)
 	}
 }

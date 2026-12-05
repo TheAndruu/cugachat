@@ -282,7 +282,7 @@
         {#if app.models.length === 0}
           {#if app.isAdmin}
             <p class="max-w-sm text-sm text-muted">
-              No models are enabled yet. Add your DeepInfra key and pick models in
+              No models are enabled yet. Add a provider API key and pick models in
               <a href="/admin/models" use:link class="text-accent underline">Admin → Models</a>.
             </p>
           {:else}

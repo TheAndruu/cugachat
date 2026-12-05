@@ -3,6 +3,7 @@ package httpapi
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/url"
 	"os"
@@ -12,7 +13,7 @@ import (
 
 	"cougarchat/internal/attach"
 	"cougarchat/internal/auth"
-	"cougarchat/internal/provider/deepinfra"
+	"cougarchat/internal/provider"
 	"cougarchat/internal/store"
 	"cougarchat/internal/tools/search"
 )
@@ -145,21 +146,56 @@ func (s *Server) adminResetPassword(w http.ResponseWriter, r *http.Request) {
 
 // --- provider ---
 
-func (s *Server) adminGetProvider(w http.ResponseWriter, r *http.Request) {
-	pk, err := s.Store.GetProviderKey(r.Context(), deepinfra.ID)
-	if errors.Is(err, store.ErrNotFound) {
-		writeJSON(w, http.StatusOK, map[string]any{"id": deepinfra.ID, "configured": false})
-		return
-	}
-	if err != nil {
-		s.internalError(w, r, err)
-		return
-	}
-	// The key itself never leaves the server.
-	writeJSON(w, http.StatusOK, map[string]any{"id": deepinfra.ID, "configured": true, "last4": pk.Last4, "updated_at": pk.UpdatedAt})
+// providerStatus is what the admin screen shows for one provider. The key
+// itself never leaves the server.
+type providerStatus struct {
+	provider.Info
+	Configured bool   `json:"configured"`
+	Last4      string `json:"last4,omitempty"`
+	UpdatedAt  int64  `json:"updated_at,omitempty"`
 }
 
-func (s *Server) adminSetProvider(w http.ResponseWriter, r *http.Request) {
+func (s *Server) providerStatus(ctx context.Context, p provider.Provider) (providerStatus, error) {
+	st := providerStatus{Info: p.Info()}
+	pk, err := s.Store.GetProviderKey(ctx, st.ID)
+	if errors.Is(err, store.ErrNotFound) {
+		return st, nil
+	}
+	if err != nil {
+		return st, err
+	}
+	st.Configured, st.Last4, st.UpdatedAt = true, pk.Last4, pk.UpdatedAt
+	return st, nil
+}
+
+func (s *Server) adminListProviders(w http.ResponseWriter, r *http.Request) {
+	out := []providerStatus{}
+	for _, p := range s.Providers.All() {
+		st, err := s.providerStatus(r.Context(), p)
+		if err != nil {
+			s.internalError(w, r, err)
+			return
+		}
+		out = append(out, st)
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
+// pathProvider resolves {id} to a provider this build supports.
+func (s *Server) pathProvider(w http.ResponseWriter, r *http.Request) (provider.Provider, bool) {
+	p := s.Providers.Get(r.PathValue("id"))
+	if p == nil {
+		writeError(w, http.StatusNotFound, "unknown provider")
+		return nil, false
+	}
+	return p, true
+}
+
+func (s *Server) adminSetProviderKey(w http.ResponseWriter, r *http.Request) {
+	p, ok := s.pathProvider(w, r)
+	if !ok {
+		return
+	}
 	var req struct {
 		APIKey string `json:"api_key"`
 	}
@@ -176,15 +212,26 @@ func (s *Server) adminSetProvider(w http.ResponseWriter, r *http.Request) {
 		s.internalError(w, r, err)
 		return
 	}
-	if err := s.Store.SetProviderKey(r.Context(), deepinfra.ID, enc, key[len(key)-4:]); err != nil {
+	if err := s.Store.SetProviderKey(r.Context(), p.Info().ID, enc, key[len(key)-4:]); err != nil {
 		s.internalError(w, r, err)
 		return
 	}
-	s.adminGetProvider(w, r)
+	st, err := s.providerStatus(r.Context(), p)
+	if err != nil {
+		s.internalError(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, st)
 }
 
-func (s *Server) adminDeleteProvider(w http.ResponseWriter, r *http.Request) {
-	if err := s.Store.DeleteProviderKey(r.Context(), deepinfra.ID); err != nil {
+// adminDeleteProviderKey removes a provider's key. Its models stay configured
+// but are hidden from users until a key is added again.
+func (s *Server) adminDeleteProviderKey(w http.ResponseWriter, r *http.Request) {
+	p, ok := s.pathProvider(w, r)
+	if !ok {
+		return
+	}
+	if err := s.Store.DeleteProviderKey(r.Context(), p.Info().ID); err != nil {
 		s.internalError(w, r, err)
 		return
 	}
@@ -214,25 +261,71 @@ func (s *Server) adminSyncModels(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, res)
 }
 
-// SyncModels refreshes the model list from DeepInfra (also run daily).
-func (s *Server) SyncModels(ctx context.Context) (store.SyncResult, error) {
+// SyncSummary combines the sync results of every configured provider.
+type SyncSummary struct {
+	store.SyncResult
+	// Failed maps provider name → error for providers that couldn't be synced;
+	// their models are left unchanged.
+	Failed map[string]string `json:"failed"`
+}
+
+// ErrNoProviders means no provider has an API key yet, so there's nothing to sync.
+var ErrNoProviders = errors.New("add a provider API key first")
+
+// SyncModels refreshes the model list of every provider that has an API key
+// (also run daily). One provider failing doesn't stop the others.
+func (s *Server) SyncModels(ctx context.Context) (SyncSummary, error) {
+	sum := SyncSummary{SyncResult: store.SyncResult{AutoDisabled: []string{}}, Failed: map[string]string{}}
 	sys, err := s.Store.GetSystemSettings(ctx)
 	if err != nil {
-		return store.SyncResult{}, err
+		return sum, err
 	}
-	key, _ := s.Chat.APIKey(ctx, deepinfra.ID) // listing works without a key too
-	list, err := s.Providers[deepinfra.ID].ListModels(ctx, key)
+	tried := 0
+	for _, p := range s.Providers.All() {
+		info := p.Info()
+		key, err := s.Chat.APIKey(ctx, info.ID)
+		if errors.Is(err, provider.ErrNoKey) {
+			continue
+		}
+		tried++
+		if err != nil {
+			sum.Failed[info.Name] = err.Error()
+			continue
+		}
+		res, err := s.syncProvider(ctx, p, key, sys.ZDROnly)
+		if err != nil {
+			s.Log.Warn("model sync failed", "provider", info.ID, "err", err)
+			sum.Failed[info.Name] = err.Error()
+			continue
+		}
+		sum.Total += res.Total
+		sum.Added += res.Added
+		sum.AutoDisabled = append(sum.AutoDisabled, res.AutoDisabled...)
+	}
+	if tried == 0 {
+		return sum, ErrNoProviders
+	}
+	if len(sum.Failed) == tried {
+		for name, msg := range sum.Failed {
+			return sum, fmt.Errorf("%s: %s", name, msg)
+		}
+	}
+	if len(sum.AutoDisabled) > 0 {
+		s.Log.Warn("models auto-disabled during sync", "models", sum.AutoDisabled)
+	}
+	return sum, nil
+}
+
+func (s *Server) syncProvider(ctx context.Context, p provider.Provider, key string, zdrOnly bool) (store.SyncResult, error) {
+	info := p.Info()
+	list, err := p.ListModels(ctx, key)
 	if err != nil {
 		return store.SyncResult{}, err
 	}
 	if len(list) == 0 {
-		return store.SyncResult{}, errors.New("DeepInfra returned no text models; not changing anything")
+		return store.SyncResult{}, fmt.Errorf("%s returned no text models; not changing anything", info.Name)
 	}
-	res, err := s.Store.SyncModels(ctx, deepinfra.ID, list, sys.ZDROnly)
-	if err == nil && len(res.AutoDisabled) > 0 {
-		s.Log.Warn("models auto-disabled during sync", "models", res.AutoDisabled)
-	}
-	return res, err
+	return s.Store.SyncModels(ctx, info.ID, list, zdrOnly)
 }
 
 func (s *Server) adminUpdateModel(w http.ResponseWriter, r *http.Request) {
@@ -266,7 +359,7 @@ func (s *Server) adminUpdateModel(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if !m.Available {
-			writeError(w, http.StatusBadRequest, "this model is no longer offered by DeepInfra")
+			writeError(w, http.StatusBadRequest, "this model is no longer offered by "+s.Providers.Name(m.Provider))
 			return
 		}
 	}

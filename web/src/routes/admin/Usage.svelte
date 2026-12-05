@@ -61,4 +61,4 @@
     </section>
   {/each}
 </div>
-<p class="mt-4 text-xs text-muted">Costs use DeepInfra's reported estimate when available, otherwise list prices at the time of the request.</p>
+<p class="mt-4 text-xs text-muted">Costs use the provider's reported charge when available, otherwise its synced prices at the time of the request.</p>
