@@ -37,7 +37,6 @@ services:
     environment:
       SEARXNG_SECRET: ${SEARXNG_SECRET:?set SEARXNG_SECRET in .env}
       SEARXNG_BASE_URL: http://searxng:8080/
-      SEARXNG_CONTACT_URL: ${SEARXNG_CONTACT_URL:-} # empty = Wikipedia/Wikidata engines off
     security_opt:
       - no-new-privileges:true
     cap_drop:
