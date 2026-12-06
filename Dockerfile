@@ -1,5 +1,5 @@
 # syntax=docker/dockerfile:1
-# Multi-arch build (linux/amd64, linux/arm64 for the Jetson). Build stages run
+# Multi-arch build (linux/amd64, linux/arm64 for boards like a Pi or Jetson). Build stages run
 # on the build machine's native arch and cross-compile; the runtime image is
 # distroless (no shell, no package manager) and runs as a non-root user.
 # Base images are pinned by digest; Dependabot opens PRs when they change.

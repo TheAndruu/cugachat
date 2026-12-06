@@ -10,3 +10,6 @@ deploy/secrets/
 .DS_Store
 deploy/.update-state/
 deploy/.env.local
+
+# Personal deployment notes (never committed)
+*.local.md

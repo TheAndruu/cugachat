@@ -1,14 +1,14 @@
 # CougarChat front door: HTTPS for a LAN-only hostname.
 #
 # The certificate comes from Let's Encrypt via the DNS challenge. Your DNS
-# (e.g. Namecheap) has a CNAME from _acme-challenge.<host> to a deSEC name, and
+# has a CNAME from _acme-challenge.<host> to a name hosted at deSEC, and
 # Caddy writes the temporary TXT record there with a deSEC token. Let's Encrypt
 # never connects to this machine, so nothing has to be open to the internet.
 #
 # Settings come from the environment (see deploy/.env.example):
-#   COUGARCHAT_HOST        e.g. chat.andrewcuga.com
+#   COUGARCHAT_HOST        e.g. chat.example.com
 #   DESEC_TOKEN            deSEC API token for the challenge name
-#   ACME_CHALLENGE_DOMAIN  e.g. _acme-challenge.yourname.dedyn.io
+#   ACME_CHALLENGE_DOMAIN  e.g. _acme-challenge.acme.example.com
 #
 # Caddy runs as a non-root user, so it listens on 8080/8443 inside the
 # container; compose maps the host's 80/443 to them.
