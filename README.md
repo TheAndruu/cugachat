@@ -6,7 +6,7 @@ It's like ChatGPT or Chatbox, but:
 
 - **Nothing is exposed to the internet.** No ports are opened on your router, so there's nothing for outsiders to find or attack. Only devices on your Wi-Fi can reach it.
 - **You own your data.** Accounts, chats and files are stored on your machine, not in someone else's cloud. There's no telemetry, analytics or tracking.
-- **You choose the AI models.** You use your own [DeepInfra](https://deepinfra.com) API key and pay only for what you use. Only models that promise *zero data retention* can be turned on: your prompts aren't stored, and they aren't used to train future AI models.
+- **You choose the AI models.** You use your own [DeepInfra](https://deepinfra.com) API key and pay only for what you use. Only models that promise *zero data retention* can be turned on: your prompts aren't stored, and they aren't used to train future AI models.  Future support for Ollama and other providers.
 
 ## Features
 
