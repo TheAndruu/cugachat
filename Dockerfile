@@ -23,11 +23,11 @@ COPY internal ./internal
 COPY web/embed.go ./web/embed.go
 COPY --from=web /src/web/dist ./web/dist
 RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH \
-    go build -trimpath -ldflags "-s -w -X main.version=${VERSION}" -o /out/cougarchat ./cmd/cougarchat \
+    go build -trimpath -ldflags "-s -w -X main.version=${VERSION}" -o /out/cugachat ./cmd/cugachat \
  && mkdir -p /out/data /out/keys
 
 FROM gcr.io/distroless/static-debian13:nonroot@sha256:8ce6dd87e9823c5b48dcfb2c8604714ccb351ce59607327bcc4957448da279b5
-COPY --from=build /out/cougarchat /cougarchat
+COPY --from=build /out/cugachat /cugachat
 COPY --from=build --chown=65532:65532 /out/data /data
 # The key that encrypts provider API keys is created here on first start.
 # compose.yml gives it its own volume, apart from /data, so backups of the
@@ -36,13 +36,13 @@ COPY --from=build --chown=65532:65532 /out/keys /keys
 # The deploy files travel with the image: the install copies them out, and
 # update.sh picks up a new compose.yml from each :stable image it pulls.
 COPY deploy/compose.yml deploy/update.sh deploy/.env.example /deploy/
-COPY LICENSE NOTICE /usr/share/doc/cougarchat/
-ENV COUGARCHAT_DATA_DIR=/data \
-    COUGARCHAT_ADDR=:8080 \
-    COUGARCHAT_SECRET_KEY_FILE=/keys/cougarchat_secret
+COPY LICENSE NOTICE /usr/share/doc/cugachat/
+ENV CUGACHAT_DATA_DIR=/data \
+    CUGACHAT_ADDR=:8080 \
+    CUGACHAT_SECRET_KEY_FILE=/keys/cugachat_secret
 VOLUME ["/data"]
 EXPOSE 8080
 USER 65532:65532
-HEALTHCHECK --interval=30s --timeout=5s --start-period=15s --retries=3 CMD ["/cougarchat", "healthcheck"]
-ENTRYPOINT ["/cougarchat"]
+HEALTHCHECK --interval=30s --timeout=5s --start-period=15s --retries=3 CMD ["/cugachat", "healthcheck"]
+ENTRYPOINT ["/cugachat"]
 CMD ["serve"]

@@ -1,6 +1,6 @@
 // Package fetch retrieves web pages for the model, guarding against SSRF.
 //
-// CougarChat runs inside a home network and a tailnet, so a model (or a
+// CugaChat runs inside a home network and a tailnet, so a model (or a
 // pasted link) must never be able to make the server reach a router admin
 // page, another container, or a Tailscale peer. Every TCP connection is
 // checked against the IP actually being dialed, which also defeats DNS
@@ -25,7 +25,7 @@ import (
 	htmltomarkdown "github.com/JohannesKaufmann/html-to-markdown/v2"
 	"github.com/JohannesKaufmann/html-to-markdown/v2/converter"
 
-	"cougarchat/internal/textextract"
+	"cugachat/internal/textextract"
 )
 
 const (
@@ -165,7 +165,7 @@ func (f *Fetcher) Fetch(ctx context.Context, rawURL string) (*Page, error) {
 		return nil, err
 	}
 	// A generic UA: no identifying details about the deployment or its users.
-	req.Header.Set("User-Agent", "Mozilla/5.0 (compatible; CougarChat/1.0)")
+	req.Header.Set("User-Agent", "Mozilla/5.0 (compatible; CugaChat/1.0)")
 	req.Header.Set("Accept", "text/html,application/xhtml+xml,text/plain,application/pdf;q=0.9,*/*;q=0.5")
 	resp, err := f.client.Do(req)
 	if err != nil {

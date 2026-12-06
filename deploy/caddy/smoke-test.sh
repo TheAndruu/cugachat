@@ -14,14 +14,14 @@ trap 'docker rm -f "$net-caddy" "$net-up" >/dev/null 2>&1 || true; docker networ
 modules="$(docker run --rm "$img" list-modules)"
 for p in desec duckdns cloudflare; do
   grep -qx "dns.providers.$p" <<<"$modules" || { echo "$p plugin missing"; exit 1; }
-  docker run --rm -e COUGARCHAT_HOST=chat.example.test -e DNS_PROVIDER=$p \
+  docker run --rm -e CUGACHAT_HOST=chat.example.test -e DNS_PROVIDER=$p \
     -e ACME_CHALLENGE_DOMAIN=_acme-challenge.acme.example.test \
     -e DESEC_TOKEN=x -e DUCKDNS_TOKEN=x -e CLOUDFLARE_API_TOKEN=0123456789abcdefghijABCDEFGHIJ0123456789 \
     "$img" validate --config /etc/caddy/Caddyfile --adapter caddyfile >/dev/null 2>&1 \
-    || { docker run --rm -e COUGARCHAT_HOST=chat.example.test -e DNS_PROVIDER=$p -e ACME_CHALLENGE_DOMAIN=_acme-challenge.acme.example.test "$img" validate --config /etc/caddy/Caddyfile --adapter caddyfile; echo "Caddyfile invalid with DNS_PROVIDER=$p"; exit 1; }
+    || { docker run --rm -e CUGACHAT_HOST=chat.example.test -e DNS_PROVIDER=$p -e ACME_CHALLENGE_DOMAIN=_acme-challenge.acme.example.test "$img" validate --config /etc/caddy/Caddyfile --adapter caddyfile; echo "Caddyfile invalid with DNS_PROVIDER=$p"; exit 1; }
 done
 
-env=(-e COUGARCHAT_HOST=chat.example.test -e DNS_PROVIDER=desec -e DESEC_TOKEN=x -e ACME_CHALLENGE_DOMAIN=_acme-challenge.acme.example.test)
+env=(-e CUGACHAT_HOST=chat.example.test -e DNS_PROVIDER=desec -e DESEC_TOKEN=x -e ACME_CHALLENGE_DOMAIN=_acme-challenge.acme.example.test)
 
 python3 - "$dir/Caddyfile" "$tmp/Caddyfile" <<'PY'
 import re, sys
@@ -33,8 +33,8 @@ PY
 chmod 644 "$tmp/Caddyfile"
 
 docker network create "$net" >/dev/null
-# Stand-in for the app: answers on cougarchat:8080 like the real one.
-docker run -d --name "$net-up" --network "$net" --network-alias cougarchat busybox:stable \
+# Stand-in for the app: answers on cugachat:8080 like the real one.
+docker run -d --name "$net-up" --network "$net" --network-alias cugachat busybox:stable \
   sh -c 'mkdir -p /w/api && echo upstream-ok > /w/api/health && httpd -f -p 8080 -h /w' >/dev/null
 docker run -d --name "$net-caddy" --network "$net" "${env[@]}" -v "$tmp/Caddyfile:/etc/caddy/Caddyfile:ro" "$img" >/dev/null
 for _ in $(seq 1 20); do

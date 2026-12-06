@@ -9,11 +9,11 @@ import (
 	"sync"
 	"time"
 
-	"cougarchat/internal/store"
+	"cugachat/internal/store"
 )
 
 const (
-	CookieName = "cougarchat_session"
+	CookieName = "cugachat_session"
 	// SessionTTL is a sliding window: any use within it extends the session,
 	// so family phones stay signed in.
 	SessionTTL = 90 * 24 * time.Hour

@@ -67,7 +67,7 @@ func TestHTTPOnlyWithRetries(t *testing.T) {
 	// bad timezone, then a good one; bad port, then 9000; "maybe", then no.
 	run(t, dst, "Mars/Base\nEurope/London\n70000\n9000\nmaybe\nn\n", true)
 	env := readEnv(t, dst)
-	if env["TZ"] != "Europe/London" || env["COUGARCHAT_PORT"] != "9000" || env["COMPOSE_PROFILES"] != "" {
+	if env["TZ"] != "Europe/London" || env["CUGACHAT_PORT"] != "9000" || env["COMPOSE_PROFILES"] != "" {
 		t.Errorf("unexpected env: %v", env)
 	}
 }
@@ -77,8 +77,8 @@ func TestDuckDNS(t *testing.T) {
 	out := run(t, dst, "\n\ny\n1\nOurChat.duckdns.org\nsecret-token\n", true)
 	env := readEnv(t, dst)
 	want := map[string]string{
-		"COMPOSE_PROFILES": "https", "COUGARCHAT_BIND": "127.0.0.1",
-		"COUGARCHAT_HOST": "ourchat.duckdns.org", "DNS_PROVIDER": "duckdns", "DUCKDNS_TOKEN": "secret-token",
+		"COMPOSE_PROFILES": "https", "CUGACHAT_BIND": "127.0.0.1",
+		"CUGACHAT_HOST": "ourchat.duckdns.org", "DNS_PROVIDER": "duckdns", "DUCKDNS_TOKEN": "secret-token",
 	}
 	for k, v := range want {
 		if env[k] != v {
@@ -97,7 +97,7 @@ func TestDeSECWithDelegation(t *testing.T) {
 	dst := t.TempDir()
 	out := run(t, dst, "America/New_York\n\ny\n3\nhttps://Chat.Example.com/\ntok\n_acme-challenge.acme.example.com.\n", true)
 	env := readEnv(t, dst)
-	if env["COUGARCHAT_HOST"] != "chat.example.com" || env["DESEC_TOKEN"] != "tok" ||
+	if env["CUGACHAT_HOST"] != "chat.example.com" || env["DESEC_TOKEN"] != "tok" ||
 		env["ACME_CHALLENGE_DOMAIN"] != "_acme-challenge.acme.example.com" || env["DNS_PROVIDER"] != "desec" {
 		t.Errorf("unexpected env: %v", env)
 	}
@@ -118,23 +118,6 @@ func TestExistingEnvIsKept(t *testing.T) {
 		t.Error("compose.yml not refreshed")
 	}
 	if !strings.Contains(out, "existing .env was kept") {
-		t.Errorf("output: %s", out)
-	}
-}
-
-func TestOlderInstallOnlyGetsUpdater(t *testing.T) {
-	dst := t.TempDir()
-	old := "secrets:\n  cougarchat_secret:\n    file: ./secrets/cougarchat_secret\n"
-	os.WriteFile(filepath.Join(dst, "compose.yml"), []byte(old), 0o644)
-	os.WriteFile(filepath.Join(dst, ".env"), []byte("COUGARCHAT_HOST=chat.example.com\n"), 0o600)
-	out := run(t, dst, "", true)
-	if b, _ := os.ReadFile(filepath.Join(dst, "compose.yml")); string(b) != old {
-		t.Error("old compose.yml must be left for update.sh to replace")
-	}
-	if b, _ := os.ReadFile(filepath.Join(dst, "update.sh")); !strings.Contains(string(b), "migrate_env") {
-		t.Error("update.sh not installed")
-	}
-	if !strings.Contains(out, "./update.sh") {
 		t.Errorf("output: %s", out)
 	}
 }

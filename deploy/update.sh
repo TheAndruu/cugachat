@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Updater for a CougarChat server, normally run nightly by a systemd timer.
+# Updater for a CugaChat server, normally run nightly by a systemd timer.
 #
 # It pulls the :stable images CI has tested and scanned, and recreates the
 # containers that changed. The app image also carries compose.yml, this script
@@ -21,17 +21,17 @@ cd "$(dirname "$(readlink -f "$0")")"
 DIR="$PWD"
 STATE_DIR="${STATE_DIR:-$DIR/.update-state}"
 HEALTH_TIMEOUT="${HEALTH_TIMEOUT:-120}"
-SERVICES=(cougarchat searxng caddy) # caddy only runs with COMPOSE_PROFILES=https
+SERVICES=(cugachat searxng caddy) # caddy only runs with COMPOSE_PROFILES=https
 
-log() { echo "$(date '+%Y-%m-%dT%H:%M:%S%z') cougarchat-update: $*"; }
+log() { echo "$(date '+%Y-%m-%dT%H:%M:%S%z') cugachat-update: $*"; }
 compose() { docker compose "$@"; }
 
 if [ "${1:-}" = "--install-timer" ]; then
   [ "$(id -u)" = 0 ] || { echo "run it with sudo: sudo $0 --install-timer" >&2; exit 1; }
   command -v systemctl >/dev/null || { echo "systemd not found; schedule $DIR/update.sh another way (cron, launchd)" >&2; exit 1; }
-  cat >/etc/systemd/system/cougarchat-update.service <<EOF
+  cat >/etc/systemd/system/cugachat-update.service <<EOF
 [Unit]
-Description=Update CougarChat containers (pull, health-check, roll back on failure)
+Description=Update CugaChat containers (pull, health-check, roll back on failure)
 Wants=network-online.target
 After=network-online.target docker.service
 Requires=docker.service
@@ -41,9 +41,9 @@ Type=oneshot
 WorkingDirectory=$DIR
 ExecStart=$DIR/update.sh
 EOF
-  cat >/etc/systemd/system/cougarchat-update.timer <<'EOF'
+  cat >/etc/systemd/system/cugachat-update.timer <<'EOF'
 [Unit]
-Description=Nightly CougarChat update
+Description=Nightly CugaChat update
 
 [Timer]
 OnCalendar=*-*-* 04:30
@@ -54,26 +54,26 @@ Persistent=true
 WantedBy=timers.target
 EOF
   systemctl daemon-reload
-  systemctl enable --now cougarchat-update.timer
-  systemctl list-timers cougarchat-update.timer --no-pager
-  echo "Installed. Logs: journalctl -u cougarchat-update"
+  systemctl enable --now cugachat-update.timer
+  systemctl list-timers cugachat-update.timer --no-pager
+  echo "Installed. Logs: journalctl -u cugachat-update"
   exit 0
 fi
 
 mkdir -p "$STATE_DIR"
-# cougarchat-rollback:<svc>          the version before the last successful update
-# cougarchat-rollback:<svc>-running  what was running when this run started
-rollback_tag() { echo "cougarchat-rollback:$1"; }
-running_tag() { echo "cougarchat-rollback:$1-running"; }
+# cugachat-rollback:<svc>          the version before the last successful update
+# cugachat-rollback:<svc>-running  what was running when this run started
+rollback_tag() { echo "cugachat-rollback:$1"; }
+running_tag() { echo "cugachat-rollback:$1-running"; }
 COMPOSE_PREV="$STATE_DIR/compose.running.yml"   # compose.yml when this run started
 COMPOSE_ROLLBACK="$STATE_DIR/compose.rollback.yml" # goes with the rollback tags
 NEW_FILES="$STATE_DIR/new-deploy"
 
 container() { compose ps -q "$1" 2>/dev/null || true; }
 image_id() { local c; c="$(container "$1")"; [ -n "$c" ] && docker inspect -f '{{.Image}}' "$c" 2>/dev/null || true; }
-image_ref() { local c; c="$(container "$1")"; [ -n "$c" ] && docker inspect -f '{{.Config.Image}}' "$c" 2>/dev/null || true; } # e.g. ghcr.io/you/cougarchat:stable
+image_ref() { local c; c="$(container "$1")"; [ -n "$c" ] && docker inspect -f '{{.Config.Image}}' "$c" 2>/dev/null || true; } # e.g. ghcr.io/you/cugachat:stable
 short() { echo "${1#sha256:}" | cut -c1-12; }
-get() { local v="$1_$2"; echo "${!v:-}"; } # get before cougarchat
+get() { local v="$1_$2"; echo "${!v:-}"; } # get before cugachat
 is_in() { local x="$1" y; shift; for y in "$@"; do [ "$x" = "$y" ] && return 0; done; return 1; }
 # Lists are space-separated strings: empty arrays break `set -u` on macOS's bash 3.2.
 
@@ -98,22 +98,6 @@ extract_files() { # extract_files <image> <dir>
   cid="$(docker create "$1" 2>/dev/null)" || return 1
   docker cp "$cid:/deploy/." "$2" >/dev/null 2>&1 || { docker rm "$cid" >/dev/null; return 1; }
   docker rm "$cid" >/dev/null
-}
-
-# Installs from before compose.yml shipped in the image kept the encryption
-# key in secrets/ and always ran Caddy. Carry those choices into .env before
-# the new compose.yml (which makes both optional) takes over.
-migrate_env() {
-  grep -q 'secrets/cougarchat_secret' compose.yml 2>/dev/null || return 0
-  touch .env
-  if [ -f secrets/cougarchat_secret ] && ! grep -q '^COUGARCHAT_KEYS=' .env; then
-    log "keeping the encryption key in ./secrets (adding COUGARCHAT_KEYS to .env)"
-    printf '\n# Added by update.sh: keep using the existing key file.\nCOUGARCHAT_KEYS=./secrets\n' >> .env
-  fi
-  if grep -q '^COUGARCHAT_HOST=.' .env && ! grep -q '^COMPOSE_PROFILES=' .env; then
-    log "keeping HTTPS through Caddy (adding COMPOSE_PROFILES=https and COUGARCHAT_BIND to .env)"
-    printf '\n# Added by update.sh: keep serving HTTPS through Caddy only.\nCOMPOSE_PROFILES=https\nCOUGARCHAT_BIND=127.0.0.1\n' >> .env
-  fi
 }
 
 if [ "${1:-}" = "--rollback" ]; then
@@ -173,12 +157,9 @@ done
 
 # A new compose.yml (and update.sh) from the app image about to run.
 have_files=0
-app_ref="$(get ref cougarchat)"
+app_ref="$(get ref cugachat)"
 if [ -n "$app_ref" ] && extract_files "$app_ref" "$NEW_FILES" && [ -s "$NEW_FILES/compose.yml" ]; then
   have_files=1
-  if ! cmp -s "$NEW_FILES/compose.yml" compose.yml; then
-    migrate_env
-  fi
   if cmp -s "$NEW_FILES/compose.yml" compose.yml; then
     : # unchanged
   elif ! compose -f "$NEW_FILES/compose.yml" --project-directory "$DIR" config -q 2>"$STATE_DIR/compose-error.txt"; then
@@ -222,7 +203,7 @@ if [ -n "$failed" ]; then
     log "rolling back compose.yml and every updated service"
     cp "$COMPOSE_PREV" compose.yml
     for svc in $changed; do
-      if is_in "$svc" $failed || [ "$svc" = cougarchat ]; then image_id "$svc" > "$STATE_DIR/bad-$svc"; fi
+      if is_in "$svc" $failed || [ "$svc" = cugachat ]; then image_id "$svc" > "$STATE_DIR/bad-$svc"; fi
       [ -n "$(get before "$svc")" ] && docker tag "$(running_tag "$svc")" "$(get ref "$svc")"
     done
     compose up -d --remove-orphans
@@ -255,10 +236,10 @@ fi
 # Refresh the reference copy of the settings, and this script itself, from
 # the app image that's now running. mv swaps in a new file, so the copy of
 # this script bash is reading right now isn't touched.
-if [ $have_files = 1 ] && ! is_in cougarchat $rolled_back; then
+if [ $have_files = 1 ] && ! is_in cugachat $rolled_back; then
   [ -f "$NEW_FILES/.env.example" ] && cp "$NEW_FILES/.env.example" .env.example
   if [ -s "$NEW_FILES/update.sh" ] && ! cmp -s "$NEW_FILES/update.sh" update.sh \
-    && bash -n "$NEW_FILES/update.sh" && grep -q 'cougarchat-update:' "$NEW_FILES/update.sh"; then
+    && bash -n "$NEW_FILES/update.sh" && grep -q 'cugachat-update:' "$NEW_FILES/update.sh"; then
     install -m 755 "$NEW_FILES/update.sh" update.sh.new && mv -f update.sh.new update.sh
     log "updated update.sh"
   fi

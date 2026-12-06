@@ -218,7 +218,7 @@ func (s *Store) Backup(ctx context.Context, dir string, keep int) (string, error
 	if err := os.MkdirAll(dir, 0o750); err != nil {
 		return "", err
 	}
-	name := fmt.Sprintf("cougarchat-%s.db", time.Now().UTC().Format("20060102-150405"))
+	name := fmt.Sprintf("cugachat-%s.db", time.Now().UTC().Format("20060102-150405"))
 	path := filepath.Join(dir, name)
 	if _, err := s.DB.ExecContext(ctx, `VACUUM INTO ?`, path); err != nil {
 		return "", err
@@ -254,7 +254,7 @@ func ListBackups(dir string) ([]BackupFile, error) {
 	}
 	out := []BackupFile{}
 	for _, e := range entries {
-		if e.IsDir() || !strings.HasPrefix(e.Name(), "cougarchat-") || !strings.HasSuffix(e.Name(), ".db") {
+		if e.IsDir() || !strings.HasPrefix(e.Name(), "cugachat-") || !strings.HasSuffix(e.Name(), ".db") {
 			continue
 		}
 		info, err := e.Info()
@@ -264,7 +264,7 @@ func ListBackups(dir string) ([]BackupFile, error) {
 		// The name holds the UTC time it was written, which survives copying
 		// the folder elsewhere; fall back to the file's modification time.
 		created := info.ModTime()
-		if t, err := time.Parse("20060102-150405", strings.TrimSuffix(strings.TrimPrefix(e.Name(), "cougarchat-"), ".db")); err == nil {
+		if t, err := time.Parse("20060102-150405", strings.TrimSuffix(strings.TrimPrefix(e.Name(), "cugachat-"), ".db")); err == nil {
 			created = t
 		}
 		out = append(out, BackupFile{Name: e.Name(), Size: info.Size(), CreatedAt: created.UnixMilli()})

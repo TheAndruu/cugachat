@@ -1,9 +1,9 @@
-// Command cougarchat is a private, self-hosted AI chat server.
+// Command cugachat is a private, self-hosted AI chat server.
 //
-//	cougarchat serve                     run the server (default)
-//	cougarchat healthcheck               exit 0 if the local server is healthy (for Docker)
-//	cougarchat reset-password <username> print a new temporary password for a user
-//	cougarchat install [--no-questions] [folder]
+//	cugachat serve                     run the server (default)
+//	cugachat healthcheck               exit 0 if the local server is healthy (for Docker)
+//	cugachat reset-password <username> print a new temporary password for a user
+//	cugachat install [--no-questions] [folder]
 //	                                     copy the deploy files into folder (default
 //	                                     /out) and, on a terminal, ask for .env settings
 package main
@@ -23,17 +23,17 @@ import (
 	"time"
 	_ "time/tzdata" // distroless has no zoneinfo; this makes TZ=America/New_York work
 
-	"cougarchat/internal/auth"
-	"cougarchat/internal/chat"
-	"cougarchat/internal/config"
-	"cougarchat/internal/httpapi"
-	"cougarchat/internal/installer"
-	"cougarchat/internal/provider"
-	"cougarchat/internal/provider/deepinfra"
-	"cougarchat/internal/secrets"
-	"cougarchat/internal/store"
-	"cougarchat/internal/tools/fetch"
-	"cougarchat/web"
+	"cugachat/internal/auth"
+	"cugachat/internal/chat"
+	"cugachat/internal/config"
+	"cugachat/internal/httpapi"
+	"cugachat/internal/installer"
+	"cugachat/internal/provider"
+	"cugachat/internal/provider/deepinfra"
+	"cugachat/internal/secrets"
+	"cugachat/internal/store"
+	"cugachat/internal/tools/fetch"
+	"cugachat/web"
 
 	"golang.org/x/term"
 )
@@ -54,7 +54,7 @@ func main() {
 		err = healthcheck()
 	case "reset-password":
 		if len(os.Args) < 3 {
-			err = errors.New("usage: cougarchat reset-password <username>")
+			err = errors.New("usage: cugachat reset-password <username>")
 		} else {
 			err = resetPassword(os.Args[2])
 		}
@@ -248,7 +248,7 @@ func recentBackup(dir string, maxAge time.Duration) bool {
 }
 
 func healthcheck() error {
-	addr := os.Getenv("COUGARCHAT_ADDR")
+	addr := os.Getenv("CUGACHAT_ADDR")
 	if addr == "" {
 		addr = ":8080"
 	}
@@ -301,7 +301,7 @@ func resetPassword(username string) error {
 
 // install copies the deploy files shipped in the image into a mounted folder:
 //
-//	docker run --rm -it --user "$(id -u):$(id -g)" -v "$PWD:/out" ghcr.io/theandruu/cougarchat:stable install
+//	docker run --rm -it --user "$(id -u):$(id -g)" -v "$PWD:/out" ghcr.io/theandruu/cugachat:stable install
 func install(args []string) error {
 	dst := "/out"
 	ask := true
@@ -315,7 +315,7 @@ func install(args []string) error {
 			dst = a
 		}
 	}
-	src := os.Getenv("COUGARCHAT_DEPLOY_DIR")
+	src := os.Getenv("CUGACHAT_DEPLOY_DIR")
 	if src == "" {
 		src = "/deploy"
 	}

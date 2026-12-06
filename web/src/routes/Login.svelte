@@ -23,7 +23,7 @@
   }
 </script>
 
-<AuthLayout title="CougarChat" subtitle="Sign in to continue">
+<AuthLayout title="CugaChat" subtitle="Sign in to continue">
   <form onsubmit={submit} class="flex flex-col gap-4">
     <div>
       <label class="label" for="u">Username</label>

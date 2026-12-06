@@ -1,8 +1,8 @@
-# Contributing to CougarChat
+# Contributing to CugaChat
 
-Thanks for your interest. CougarChat is a small project with a clear purpose, and pull requests are judged against it first.
+Thanks for your interest. CugaChat is a small project with a clear purpose, and pull requests are judged against it first.
 
-## What CougarChat is for
+## What CugaChat is for
 
 - **Private by design.** Chats are only sent to providers that promise zero data retention and no training on prompts, or to models running locally (e.g. Ollama in the future). No telemetry, analytics, CDNs or third-party tracking.
 - **LAN-only.** It runs on a home network with nothing exposed to the internet. Remote access is left to tools like Tailscale.
@@ -25,4 +25,4 @@ If you're unsure whether an idea fits, open an issue to ask before writing code.
 
 ## License
 
-By contributing, you agree that your contributions are licensed under the [Apache License 2.0](LICENSE), the same as the rest of the project. The name "CougarChat" is not covered by the license (see [NOTICE](NOTICE)).
+By contributing, you agree that your contributions are licensed under the [Apache License 2.0](LICENSE), the same as the rest of the project. The name "CugaChat" is not covered by the license (see [NOTICE](NOTICE)).

@@ -1,4 +1,4 @@
-# CougarChat front door: HTTPS for a LAN-only hostname. Only runs when
+# CugaChat front door: HTTPS for a LAN-only hostname. Only runs when
 # COMPOSE_PROFILES=https is set in .env.
 #
 # The certificate comes from Let's Encrypt via the DNS challenge: Caddy writes
@@ -6,7 +6,7 @@
 # never connects to this machine and nothing has to be open to the internet.
 #
 # Settings come from the environment (see .env.example):
-#   COUGARCHAT_HOST        e.g. chat.example.com
+#   CUGACHAT_HOST        e.g. chat.example.com
 #   DNS_PROVIDER           desec (default), duckdns or cloudflare (dns/<name>.caddy)
 #   ACME_CHALLENGE_DOMAIN  where the TXT record goes; defaults to
 #                          _acme-challenge.<host>, or set it to the target of
@@ -35,7 +35,7 @@ http:// {
 	}
 }
 
-{$COUGARCHAT_HOST} {
+{$CUGACHAT_HOST} {
 	tls {
 		import /etc/caddy/dns/{$DNS_PROVIDER:desec}.caddy
 		dns_challenge_override_domain {$ACME_CHALLENGE_DOMAIN}
@@ -50,5 +50,5 @@ http:// {
 	@compressible not path /api/generations/*
 	encode @compressible zstd gzip
 
-	reverse_proxy cougarchat:8080
+	reverse_proxy cugachat:8080
 }

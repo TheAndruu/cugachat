@@ -12,10 +12,10 @@ import (
 	"strings"
 	"time"
 
-	"cougarchat/internal/attach"
-	"cougarchat/internal/auth"
-	"cougarchat/internal/chat"
-	"cougarchat/internal/store"
+	"cugachat/internal/attach"
+	"cugachat/internal/auth"
+	"cugachat/internal/chat"
+	"cugachat/internal/store"
 )
 
 func pathInt(r *http.Request, name string) (int64, bool) {
@@ -611,7 +611,7 @@ func (s *Server) export(w http.ResponseWriter, r *http.Request) {
 		s.internalError(w, r, err)
 		return
 	}
-	name := fmt.Sprintf("cougarchat-%s-%s.json", u.Username, time.Now().Format("2006-01-02"))
+	name := fmt.Sprintf("cugachat-%s-%s.json", u.Username, time.Now().Format("2006-01-02"))
 	w.Header().Set("Content-Disposition", fmt.Sprintf("attachment; filename=%q", name))
 	writeJSON(w, http.StatusOK, map[string]any{
 		"exported_at":   time.Now().UTC().Format(time.RFC3339),

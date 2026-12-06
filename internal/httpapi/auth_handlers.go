@@ -7,8 +7,8 @@ import (
 	"regexp"
 	"strings"
 
-	"cougarchat/internal/auth"
-	"cougarchat/internal/store"
+	"cugachat/internal/auth"
+	"cugachat/internal/store"
 )
 
 var usernameRe = regexp.MustCompile(`^[a-zA-Z0-9._-]{2,32}$`)

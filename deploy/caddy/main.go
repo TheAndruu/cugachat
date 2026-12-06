@@ -1,5 +1,5 @@
 // Command caddy is Caddy with DNS plugins (deSEC, DuckDNS, Cloudflare), used
-// by CougarChat to get a Let's Encrypt certificate for a LAN-only hostname via
+// by CugaChat to get a Let's Encrypt certificate for a LAN-only hostname via
 // the ACME DNS challenge. DNS_PROVIDER picks one (see dns/*.caddy). Versions live in go.mod so Dependabot can update them.
 //
 // It adds one subcommand, "healthcheck", because the distroless runtime image

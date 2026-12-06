@@ -225,7 +225,7 @@ func TestBackupKeepsOnePerDay(t *testing.T) {
 	// in UTC, chosen to fall on the same local day in US time zones too).
 	for _, n := range []string{"20261201-150000", "20261201-160000", "20261202-150000",
 		"20261203-150000", "20261203-160000", "20261203-170000"} {
-		if err := os.WriteFile(filepath.Join(dir, "cougarchat-"+n+".db"), []byte("x"), 0o600); err != nil {
+		if err := os.WriteFile(filepath.Join(dir, "cugachat-"+n+".db"), []byte("x"), 0o600); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -239,7 +239,7 @@ func TestBackupKeepsOnePerDay(t *testing.T) {
 	for _, f := range files {
 		got = append(got, f.Name)
 	}
-	want := []string{name, "cougarchat-20261203-170000.db", "cougarchat-20261202-150000.db"}
+	want := []string{name, "cugachat-20261203-170000.db", "cugachat-20261202-150000.db"}
 	if strings.Join(got, ",") != strings.Join(want, ",") {
 		t.Fatalf("kept %v, want %v", got, want)
 	}
@@ -251,7 +251,7 @@ func TestBackupKeepsOnePerDay(t *testing.T) {
 		t.Fatal(err)
 	}
 	files, _ = ListBackups(dir)
-	if len(files) != 3 || files[0].Name != name2 || files[2].Name != "cougarchat-20261202-150000.db" {
+	if len(files) != 3 || files[0].Name != name2 || files[2].Name != "cugachat-20261202-150000.db" {
 		t.Fatalf("after second backup today: %+v", files)
 	}
 }

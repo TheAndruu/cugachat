@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Starts a SearXNG image and checks it becomes healthy and serves the JSON API
-# CougarChat uses. Results may be empty on CI runners (engines often block
+# CugaChat uses. Results may be empty on CI runners (engines often block
 # datacenter IPs), so only the response shape is checked.
 #   smoke-test.sh <image>
 set -euo pipefail

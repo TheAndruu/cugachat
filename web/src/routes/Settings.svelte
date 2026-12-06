@@ -110,7 +110,7 @@
     </section>
 
     <p class="pb-4 text-center text-xs text-muted">
-      Signed in as {app.user?.username} · CougarChat {app.config?.version}
+      Signed in as {app.user?.username} · CugaChat {app.config?.version}
     </p>
   </div>
 </PageLayout>

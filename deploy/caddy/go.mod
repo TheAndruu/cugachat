@@ -1,4 +1,4 @@
-module cougarchat/caddy
+module cugachat/caddy
 
 go 1.27.4
 

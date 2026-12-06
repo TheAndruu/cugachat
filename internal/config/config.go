@@ -14,7 +14,7 @@ import (
 
 type Config struct {
 	Addr      string // listen address, e.g. ":8080"
-	DataDir   string // holds cougarchat.db, uploads/, backups/
+	DataDir   string // holds cugachat.db, uploads/, backups/
 	SecretKey string // master secret for encrypting provider API keys
 	// SecretKeyCreated is set when the key file didn't exist and a new key
 	// was written to it on this start.
@@ -27,7 +27,7 @@ type Config struct {
 	LogLevel         string
 }
 
-func (c Config) DBPath() string     { return filepath.Join(c.DataDir, "cougarchat.db") }
+func (c Config) DBPath() string     { return filepath.Join(c.DataDir, "cugachat.db") }
 func (c Config) UploadsDir() string { return filepath.Join(c.DataDir, "uploads") }
 func (c Config) BackupsDir() string { return filepath.Join(c.DataDir, "backups") }
 
@@ -39,20 +39,20 @@ func env(key, def string) string {
 }
 
 // Load reads configuration. The secret key may be given directly via
-// COUGARCHAT_SECRET_KEY or as a file path via COUGARCHAT_SECRET_KEY_FILE.
+// CUGACHAT_SECRET_KEY or as a file path via CUGACHAT_SECRET_KEY_FILE.
 // If that file doesn't exist yet, a random key is generated and written to it
 // (the Docker image points it at its own small volume, kept apart from /data
 // so database backups never contain the key).
 func Load() (Config, error) {
 	c := Config{
-		Addr:             env("COUGARCHAT_ADDR", ":8080"),
-		DataDir:          env("COUGARCHAT_DATA_DIR", "/data"),
-		CookieSecure:     strings.ToLower(env("COUGARCHAT_COOKIE_SECURE", "auto")),
-		DeepInfraBaseURL: env("COUGARCHAT_DEEPINFRA_BASE_URL", "https://api.deepinfra.com"),
-		LogLevel:         strings.ToLower(env("COUGARCHAT_LOG_LEVEL", "info")),
+		Addr:             env("CUGACHAT_ADDR", ":8080"),
+		DataDir:          env("CUGACHAT_DATA_DIR", "/data"),
+		CookieSecure:     strings.ToLower(env("CUGACHAT_COOKIE_SECURE", "auto")),
+		DeepInfraBaseURL: env("CUGACHAT_DEEPINFRA_BASE_URL", "https://api.deepinfra.com"),
+		LogLevel:         strings.ToLower(env("CUGACHAT_LOG_LEVEL", "info")),
 	}
-	secret := os.Getenv("COUGARCHAT_SECRET_KEY")
-	if f := os.Getenv("COUGARCHAT_SECRET_KEY_FILE"); secret == "" && f != "" {
+	secret := os.Getenv("CUGACHAT_SECRET_KEY")
+	if f := os.Getenv("CUGACHAT_SECRET_KEY_FILE"); secret == "" && f != "" {
 		c.SecretKeyFile = f
 		b, err := os.ReadFile(f)
 		if errors.Is(err, fs.ErrNotExist) {
@@ -60,18 +60,18 @@ func Load() (Config, error) {
 			c.SecretKeyCreated = err == nil
 		}
 		if err != nil {
-			return c, fmt.Errorf("COUGARCHAT_SECRET_KEY_FILE: %w", err)
+			return c, fmt.Errorf("CUGACHAT_SECRET_KEY_FILE: %w", err)
 		}
 		secret = strings.TrimSpace(string(b))
 	}
 	if len(secret) < 32 {
-		return c, errors.New("COUGARCHAT_SECRET_KEY (or COUGARCHAT_SECRET_KEY_FILE) must be set to at least 32 characters; generate one with: openssl rand -base64 32")
+		return c, errors.New("CUGACHAT_SECRET_KEY (or CUGACHAT_SECRET_KEY_FILE) must be set to at least 32 characters; generate one with: openssl rand -base64 32")
 	}
 	c.SecretKey = secret
 	switch c.CookieSecure {
 	case "auto", "true", "false":
 	default:
-		return c, fmt.Errorf("COUGARCHAT_COOKIE_SECURE must be auto, true or false")
+		return c, fmt.Errorf("CUGACHAT_COOKIE_SECURE must be auto, true or false")
 	}
 	return c, nil
 }

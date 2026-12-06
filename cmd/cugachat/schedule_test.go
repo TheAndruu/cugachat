@@ -27,7 +27,7 @@ func TestRecentBackup(t *testing.T) {
 		t.Fatal("no backups yet")
 	}
 	write := func(t0 time.Time) {
-		n := "cougarchat-" + t0.UTC().Format("20060102-150405") + ".db"
+		n := "cugachat-" + t0.UTC().Format("20060102-150405") + ".db"
 		if err := os.WriteFile(filepath.Join(dir, n), []byte("x"), 0o600); err != nil {
 			t.Fatal(err)
 		}

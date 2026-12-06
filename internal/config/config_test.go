@@ -9,8 +9,8 @@ import (
 
 func TestSecretKeyFileCreatedOnce(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "secret_key")
-	t.Setenv("COUGARCHAT_SECRET_KEY", "")
-	t.Setenv("COUGARCHAT_SECRET_KEY_FILE", path)
+	t.Setenv("CUGACHAT_SECRET_KEY", "")
+	t.Setenv("CUGACHAT_SECRET_KEY_FILE", path)
 
 	c, err := Load()
 	if err != nil {
@@ -38,8 +38,8 @@ func TestSecretKeyFileCreatedOnce(t *testing.T) {
 
 func TestSecretKeyFromEnvWins(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "secret_key")
-	t.Setenv("COUGARCHAT_SECRET_KEY", strings.Repeat("k", 40))
-	t.Setenv("COUGARCHAT_SECRET_KEY_FILE", path)
+	t.Setenv("CUGACHAT_SECRET_KEY", strings.Repeat("k", 40))
+	t.Setenv("CUGACHAT_SECRET_KEY_FILE", path)
 	c, err := Load()
 	if err != nil {
 		t.Fatal(err)
@@ -53,8 +53,8 @@ func TestSecretKeyFromEnvWins(t *testing.T) {
 }
 
 func TestSecretKeyMissingDirFails(t *testing.T) {
-	t.Setenv("COUGARCHAT_SECRET_KEY", "")
-	t.Setenv("COUGARCHAT_SECRET_KEY_FILE", filepath.Join(t.TempDir(), "nope", "secret_key"))
+	t.Setenv("CUGACHAT_SECRET_KEY", "")
+	t.Setenv("CUGACHAT_SECRET_KEY_FILE", filepath.Join(t.TempDir(), "nope", "secret_key"))
 	if _, err := Load(); err == nil {
 		t.Fatal("want an error when the key file's folder doesn't exist")
 	}

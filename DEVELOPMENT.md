@@ -1,6 +1,6 @@
-# Developing CougarChat
+# Developing CugaChat
 
-Technical notes for working on the code. To run CougarChat, see the [README](README.md).
+Technical notes for working on the code. To run CugaChat, see the [README](README.md).
 
 ## Run from source
 
@@ -8,7 +8,7 @@ Technical notes for working on the code. To run CougarChat, see the [README](REA
 make up       # builds the app and SearXNG images from this checkout and runs them
               # as in production (plain HTTP) → http://localhost:8090, prints the setup token
 make logs     # follow logs
-make down     # stop (data is kept in the cougarchat-local_* Docker volumes)
+make down     # stop (data is kept in the cugachat-local_* Docker volumes)
 
 make test     # svelte-check, vitest, go vet, go test -race
 make run      # just the Go binary, http://localhost:8090, data in ./data (no web search)
@@ -20,7 +20,7 @@ make docker   # multi-arch image build
 
 ## Layout
 
-- `cmd/cougarchat`: the entry point.
+- `cmd/cugachat`: the entry point.
 - `internal/`:
   - `store`: SQLite, migrations, backups
   - `auth`: passwords, sessions
@@ -40,12 +40,12 @@ The app reads these environment variables:
 
 | Variable | Meaning |
 |---|---|
-| `COUGARCHAT_SECRET_KEY` | The master key, given directly. |
-| `COUGARCHAT_SECRET_KEY_FILE` | A file holding the master key. A random key is created there if the file doesn't exist. The image uses `/keys/cougarchat_secret`. |
-| `COUGARCHAT_DATA_DIR` | Default `/data`. |
-| `COUGARCHAT_ADDR` | Default `:8080`. |
-| `COUGARCHAT_COOKIE_SECURE` | `auto` (the default), `true` or `false`. |
-| `COUGARCHAT_LOG_LEVEL` | Log level. |
+| `CUGACHAT_SECRET_KEY` | The master key, given directly. |
+| `CUGACHAT_SECRET_KEY_FILE` | A file holding the master key. A random key is created there if the file doesn't exist. The image uses `/keys/cugachat_secret`. |
+| `CUGACHAT_DATA_DIR` | Default `/data`. |
+| `CUGACHAT_ADDR` | Default `:8080`. |
+| `CUGACHAT_COOKIE_SECURE` | `auto` (the default), `true` or `false`. |
+| `CUGACHAT_LOG_LEVEL` | Log level. |
 | `TZ` | Timezone. |
 
 The master key encrypts provider API keys at rest. It's kept out of the data volume, so database backups never contain it.
@@ -79,10 +79,9 @@ The deployment's own settings, such as the HTTPS profile, DNS provider and ports
 
 ### How installing works
 
-`cougarchat install [folder]` (default `/out`, run via `docker run … -v "$PWD:/out" … install`) copies `compose.yml`, `update.sh` and `.env.example` from `/deploy` in the image into the mounted folder (code in `internal/installer`).
+`cugachat install [folder]` (default `/out`, run via `docker run … -v "$PWD:/out" … install`) copies `compose.yml`, `update.sh` and `.env.example` from `/deploy` in the image into the mounted folder (code in `internal/installer`).
 - On a terminal (`-it`), it asks for timezone, port and optional HTTPS settings and writes `.env`. Without a terminal, or with `--no-questions`, it writes defaults.
 - An existing `.env` is never changed. Running it again just refreshes the other files.
-- An older install (with a `compose.yml` that still uses `secrets/`) only gets the new `update.sh`. Running that migrates `.env` first.
 
 ### How `update.sh` works
 
@@ -95,11 +94,9 @@ If a healthcheck fails, everything that changed (images and `compose.yml`) is re
 
 It replaces itself only with a script that passes `bash -n`.
 
-Older installs keep working: when the local `compose.yml` still uses `secrets/`, the updater first adds `COUGARCHAT_KEYS=./secrets` (and `COMPOSE_PROFILES=https` if HTTPS was set up) to `.env`.
-
 ## Running your own build (forks)
 
-Set `COUGARCHAT_IMAGE`, `SEARXNG_IMAGE` and `CADDY_IMAGE` in `.env` to `ghcr.io/<you>/...`.
+Set `CUGACHAT_IMAGE`, `SEARXNG_IMAGE` and `CADDY_IMAGE` in `.env` to `ghcr.io/<you>/...`.
 
 One-time setup in the fork:
 1. **Settings → Code security:** turn on Dependabot security updates.
@@ -128,6 +125,6 @@ DeepInfra is the only provider today, but the code is set up for more (e.g. Open
    - `Info`: its name and key help;
    - `ChatStream`: streaming chat, usually via the shared `provider.OpenAICompat` client;
    - `ListModels`: its model list. It must only mark a model ZDR when the provider guarantees it.
-2. **Register it** in `provider.NewRegistry(...)` in `cmd/cougarchat/main.go`.
+2. **Register it** in `provider.NewRegistry(...)` in `cmd/cugachat/main.go`.
 
 The admin screen then shows a key card for it, **Sync models** includes it, and its enabled models join the list everyone picks from.

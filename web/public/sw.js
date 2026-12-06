@@ -1,6 +1,6 @@
-// CougarChat service worker: caches only the app shell and static assets so
+// CugaChat service worker: caches only the app shell and static assets so
 // the app opens instantly. API responses (chats) are never cached.
-const CACHE = 'cougarchat-shell-v1';
+const CACHE = 'cugachat-shell-v1';
 
 self.addEventListener('install', (event) => {
   event.waitUntil(caches.open(CACHE).then((c) => c.addAll(['/'])).then(() => self.skipWaiting()));

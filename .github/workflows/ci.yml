@@ -77,7 +77,7 @@ jobs:
           bash -n deploy/update.sh
           cd deploy
           docker compose -f compose.yml config -q
-          COMPOSE_PROFILES=https COUGARCHAT_HOST=chat.example.com docker compose -f compose.yml config -q
+          COMPOSE_PROFILES=https CUGACHAT_HOST=chat.example.com docker compose -f compose.yml config -q
 
   docker:
     runs-on: ubuntu-latest

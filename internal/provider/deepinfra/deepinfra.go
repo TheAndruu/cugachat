@@ -15,8 +15,8 @@ import (
 	"strings"
 	"time"
 
-	"cougarchat/internal/provider"
-	"cougarchat/internal/store"
+	"cugachat/internal/provider"
+	"cugachat/internal/store"
 )
 
 const ID = "deepinfra"

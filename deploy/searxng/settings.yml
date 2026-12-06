@@ -1,4 +1,4 @@
-# SearXNG settings for CougarChat. Only reachable on the compose network.
+# SearXNG settings for CugaChat. Only reachable on the compose network.
 # Full reference: https://docs.searxng.org/admin/settings/
 use_default_settings:
   engines:
@@ -6,14 +6,14 @@ use_default_settings:
     remove:
       - ahmia
       - torch
-      # Instant-answer engines CougarChat doesn't use. Translation is better
+      # Instant-answer engines CugaChat doesn't use. Translation is better
       # done by the chat model, and these would send text to extra third
       # parties (Google via Lingva, MyMemory, dictzone).
       - dictzone
       - lingva
       - mymemory translated
       - currency
-      # Their summaries come back as SearXNG "infoboxes", which CougarChat
+      # Their summaries come back as SearXNG "infoboxes", which CugaChat
       # doesn't pass to the model; Wikipedia pages still appear as normal
       # results from the other engines.
       - wikipedia
@@ -30,15 +30,15 @@ engines:
     disabled: false
 
 general:
-  instance_name: "CougarChat Search"
+  instance_name: "CugaChat Search"
   # Per-engine timings and errors for the /stats page. Kept in SearXNG's
   # memory only (never sent anywhere) and reset on restart.
   enable_metrics: true
-  # Password for the /metrics endpoint CougarChat reads for Admin -> Web search
+  # Password for the /metrics endpoint CugaChat reads for Admin -> Web search
   # -> Show stats. Not a secret: SearXNG has no published port (only the app
   # can reach it), the endpoint only exposes per-engine timings and counts,
   # and SearXNG offers no environment override for this setting.
-  open_metrics: "cougarchat-internal"
+  open_metrics: "cugachat-internal"
   # No contact info in outgoing requests (the Wikimedia engines that need it
   # are removed above).
   contact_url: false
@@ -52,7 +52,7 @@ server:
   image_proxy: false
 
 search:
-  # CougarChat uses the JSON API.
+  # CugaChat uses the JSON API.
   formats:
     - html
     - json

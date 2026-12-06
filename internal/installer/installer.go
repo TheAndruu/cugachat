@@ -1,4 +1,4 @@
-// Package installer implements `cougarchat install`: it copies the deploy
+// Package installer implements `cugachat install`: it copies the deploy
 // files shipped in the image (/deploy) into a folder mounted from the host and,
 // when run interactively, asks a few questions to fill in .env.
 package installer
@@ -41,22 +41,6 @@ var managed = []struct {
 func Run(o Options) error {
 	if fi, err := os.Stat(o.Dst); err != nil || !fi.IsDir() {
 		return fmt.Errorf("install folder %s not found; mount your folder with -v \"$PWD:%s\"", o.Dst, o.Dst)
-	}
-	// An install from before compose.yml shipped in the image needs update.sh
-	// to carry its settings into .env before the new compose.yml takes over.
-	if old, err := os.ReadFile(filepath.Join(o.Dst, "compose.yml")); err == nil && strings.Contains(string(old), "secrets/cougarchat_secret") {
-		for _, f := range managed[1:] { // update.sh and .env.example only
-			b, err := os.ReadFile(filepath.Join(o.Src, f.name))
-			if err != nil {
-				return fmt.Errorf("read %s from the image: %w", f.name, err)
-			}
-			if err := writeFile(filepath.Join(o.Dst, f.name), b, f.mode); err != nil {
-				return err
-			}
-		}
-		fmt.Fprintf(o.Out, "This folder has an older CougarChat install. Updated update.sh; your compose.yml and .env were kept.\n\n"+
-			"Next: ./update.sh   (it moves your settings into .env and switches to the new compose.yml)\n")
-		return nil
 	}
 	for _, f := range managed {
 		b, err := os.ReadFile(filepath.Join(o.Src, f.name))
@@ -126,13 +110,13 @@ var tokenVar = map[string]string{
 func (a answers) apply(example string) string {
 	set := [][2]string{{"TZ", a.TZ}}
 	if a.Port != "8080" {
-		set = append(set, [2]string{"COUGARCHAT_PORT", a.Port})
+		set = append(set, [2]string{"CUGACHAT_PORT", a.Port})
 	}
 	if a.HTTPS {
 		set = append(set,
 			[2]string{"COMPOSE_PROFILES", "https"},
-			[2]string{"COUGARCHAT_BIND", "127.0.0.1"},
-			[2]string{"COUGARCHAT_HOST", a.Host},
+			[2]string{"CUGACHAT_BIND", "127.0.0.1"},
+			[2]string{"CUGACHAT_HOST", a.Host},
 			[2]string{"DNS_PROVIDER", a.Provider},
 			[2]string{tokenVar[a.Provider], a.Token},
 		)
@@ -179,7 +163,7 @@ func (a answers) nextSteps() string {
 	}
 	b.WriteString("Next:\n")
 	b.WriteString("  docker compose up -d\n")
-	b.WriteString("  docker compose logs cougarchat | grep setup_token\n\n")
+	b.WriteString("  docker compose logs cugachat | grep setup_token\n\n")
 	if a.HTTPS {
 		wait := map[string]string{"duckdns": "a few minutes", "cloudflare": "about a minute", "desec": "about 15-20 minutes"}[a.Provider]
 		fmt.Fprintf(&b, "Then open https://%s once the certificate arrives (%s;\n  watch with: docker compose logs -f caddy).\n", a.Host, wait)
@@ -233,7 +217,7 @@ var hostRe = regexp.MustCompile(`^([a-z0-9]([a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,}$`)
 
 func ask(o Options, a *answers) error {
 	p := prompter{r: bufio.NewReader(o.In), out: o.Out}
-	fmt.Fprintf(o.Out, "CougarChat setup. Press Enter to accept the [default].\n\n")
+	fmt.Fprintf(o.Out, "CugaChat setup. Press Enter to accept the [default].\n\n")
 
 	var err error
 	a.TZ, err = p.until("Timezone (e.g. America/New_York, Europe/London)", "UTC", func(s string) (string, error) {
@@ -256,7 +240,7 @@ func ask(o Options, a *answers) error {
 		return err
 	}
 
-	fmt.Fprintf(o.Out, "\nHTTPS encrypts traffic on your Wi-Fi and lets phones add CougarChat to their\n"+
+	fmt.Fprintf(o.Out, "\nHTTPS encrypts traffic on your Wi-Fi and lets phones add CugaChat to their\n"+
 		"home screen. It needs a free DuckDNS name or a domain you own, and keeps\n"+
 		"everything local: nothing is opened to the internet. You can skip it now and\n"+
 		"add it later (see the README).\n\n")

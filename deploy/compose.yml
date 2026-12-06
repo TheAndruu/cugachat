@@ -1,4 +1,4 @@
-# CougarChat: app + SearXNG (web search), plus Caddy for HTTPS when
+# CugaChat: app + SearXNG (web search), plus Caddy for HTTPS when
 # COMPOSE_PROFILES=https is set in .env. Setup: README.md → "Install".
 #
 # The server needs only this file, .env and update.sh. All three come out of the
@@ -7,23 +7,23 @@
 #
 # Nothing here needs to be reachable from the internet. Don't forward ports on
 # your router: with HTTPS, the certificate is issued via DNS.
-name: cougarchat
+name: cugachat
 
 services:
-  cougarchat:
-    image: ${COUGARCHAT_IMAGE:-ghcr.io/theandruu/cougarchat:stable}
+  cugachat:
+    image: ${CUGACHAT_IMAGE:-ghcr.io/theandruu/cugachat:stable}
     restart: unless-stopped
     environment:
       TZ: ${TZ:-UTC}
     ports:
-      # Plain HTTP on your network. With HTTPS, set COUGARCHAT_BIND=127.0.0.1
+      # Plain HTTP on your network. With HTTPS, set CUGACHAT_BIND=127.0.0.1
       # so people can only come in through Caddy.
-      - "${COUGARCHAT_BIND:-0.0.0.0}:${COUGARCHAT_PORT:-8080}:8080"
+      - "${CUGACHAT_BIND:-0.0.0.0}:${CUGACHAT_PORT:-8080}:8080"
     volumes:
-      - cougarchat-data:/data
+      - cugachat-data:/data
       # The key that encrypts provider API keys, created on first start. It's
       # kept out of the data volume so database backups never contain it.
-      - ${COUGARCHAT_KEYS:-cougarchat-keys}:/keys
+      - ${CUGACHAT_KEYS:-cugachat-keys}:/keys
     read_only: true
     tmpfs:
       - /tmp
@@ -36,7 +36,7 @@ services:
 
   searxng:
     # Built by CI from deploy/searxng (official image + our settings.yml).
-    image: ${SEARXNG_IMAGE:-ghcr.io/theandruu/cougarchat-searxng:stable}
+    image: ${SEARXNG_IMAGE:-ghcr.io/theandruu/cugachat-searxng:stable}
     restart: unless-stopped
     environment:
       SEARXNG_SECRET: ${SEARXNG_SECRET:-} # random per start when empty
@@ -59,12 +59,12 @@ services:
   caddy:
     # Built by CI from deploy/caddy (Caddy + DNS plugins + our Caddyfile).
     profiles: ["https"]
-    image: ${CADDY_IMAGE:-ghcr.io/theandruu/cougarchat-caddy:stable}
+    image: ${CADDY_IMAGE:-ghcr.io/theandruu/cugachat-caddy:stable}
     restart: unless-stopped
     environment:
-      COUGARCHAT_HOST: ${COUGARCHAT_HOST:-}
+      CUGACHAT_HOST: ${CUGACHAT_HOST:-}
       DNS_PROVIDER: ${DNS_PROVIDER:-desec}
-      ACME_CHALLENGE_DOMAIN: ${ACME_CHALLENGE_DOMAIN:-_acme-challenge.${COUGARCHAT_HOST:-}}
+      ACME_CHALLENGE_DOMAIN: ${ACME_CHALLENGE_DOMAIN:-_acme-challenge.${CUGACHAT_HOST:-}}
       DESEC_TOKEN: ${DESEC_TOKEN:-}
       DUCKDNS_TOKEN: ${DUCKDNS_TOKEN:-}
       CLOUDFLARE_API_TOKEN: ${CLOUDFLARE_API_TOKEN:-}
@@ -83,10 +83,10 @@ services:
     cap_drop:
       - ALL
     depends_on:
-      - cougarchat
+      - cugachat
 
 volumes:
-  cougarchat-data:
-  cougarchat-keys:
+  cugachat-data:
+  cugachat-keys:
   caddy-data:
   caddy-config:

@@ -13,10 +13,10 @@ import (
 	"sync"
 	"time"
 
-	"cougarchat/internal/auth"
-	"cougarchat/internal/chat"
-	"cougarchat/internal/provider"
-	"cougarchat/internal/store"
+	"cugachat/internal/auth"
+	"cugachat/internal/chat"
+	"cugachat/internal/provider"
+	"cugachat/internal/store"
 )
 
 type Server struct {
@@ -142,8 +142,8 @@ func (s *Server) securityHeaders(next http.Handler) http.Handler {
 func (s *Server) csrf(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if strings.HasPrefix(r.URL.Path, "/api/") && r.Method != http.MethodGet && r.Method != http.MethodHead {
-			if r.Header.Get("X-CougarChat") != "1" {
-				writeError(w, http.StatusForbidden, "missing X-CougarChat header")
+			if r.Header.Get("X-CugaChat") != "1" {
+				writeError(w, http.StatusForbidden, "missing X-CugaChat header")
 				return
 			}
 		}

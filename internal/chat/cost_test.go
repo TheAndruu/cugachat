@@ -5,8 +5,8 @@ import (
 	"math"
 	"testing"
 
-	"cougarchat/internal/provider"
-	"cougarchat/internal/store"
+	"cugachat/internal/provider"
+	"cugachat/internal/store"
 )
 
 func TestEstimateCostCentsUsesCachedPrice(t *testing.T) {

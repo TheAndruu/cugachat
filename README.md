@@ -1,4 +1,4 @@
-# CougarChat
+# CugaChat
 
 A private AI chat for your household, running on your own computer and reachable only on your home network.
 
@@ -22,7 +22,7 @@ It's like ChatGPT or Chatbox, but:
 - **Keeps itself up to date.** It's meant to run around the clock, so it can update itself every night (one command turns this on; see [Updates](#updates)), picking up security fixes for itself and everything it's built on. Each update is tested and scanned for known vulnerabilities before it's released, and if anything goes wrong after updating, it goes back to the previous version on its own.
 - **Nightly backups.**
 
-## Why CougarChat?
+## Why CugaChat?
 
 Giving everyone in our house their own AI chat subscription would cost around $100 a month. Those services also tend to come with a big tech company keeping our chat history, possibly profiling it for advertising. And anything personal typed into a chat, like a phone number, an address, or a password or API key pasted by accident, could end up in the training data of some future AI model.
 
@@ -48,12 +48,12 @@ Why HTTPS? Browsers only allow some features, like installing a site as an app o
  phones/laptops on your Wi-Fi ──HTTPS──▶ caddy :443 ─┐   (optional; without it,
    https://chat.example.com                          │    http://<server-ip>:8080)
                                                      ▼
-                             cougarchat :8080 ──▶ api.deepinfra.com
+                             cugachat :8080 ──▶ api.deepinfra.com
                                   │  SQLite, uploads in /data
                                   └──▶ searxng :8080 ──▶ search engines
 ```
 
-- **cougarchat** is the chat app.
+- **cugachat** is the chat app.
 - **searxng** is the private search engine it uses for web search.
 - **caddy** (optional) adds HTTPS.
 
@@ -70,19 +70,19 @@ All three run as Docker containers on one always-on machine. The only things tha
 In a terminal on that computer:
 
 ```sh
-mkdir -p ~/cougarchat && cd ~/cougarchat
-docker run --rm -it --pull always --user "$(id -u):$(id -g)" -v "$PWD:/out" ghcr.io/theandruu/cougarchat:stable install
+mkdir -p ~/cugachat && cd ~/cugachat
+docker run --rm -it --pull always --user "$(id -u):$(id -g)" -v "$PWD:/out" ghcr.io/theandruu/cugachat:stable install
 ```
 
 (On Windows, leave out `--user "$(id -u):$(id -g)"`.)
 
 **For scripts and AI agents:** run the same command without `-it` (or add `--no-questions` after `install`). It then asks nothing: it saves the files with default settings (plain HTTP on port 8080). To set up HTTPS, edit `.env` as described in [Setting up HTTPS](#setting-up-https).
 
-This asks a few questions (timezone, and whether to set up HTTPS now) and saves three files in the folder: `compose.yml`, `update.sh` and your settings in `.env`. Then start CougarChat:
+This asks a few questions (timezone, and whether to set up HTTPS now) and saves three files in the folder: `compose.yml`, `update.sh` and your settings in `.env`. Then start CugaChat:
 
 ```sh
 docker compose up -d
-docker compose logs cougarchat | grep setup_token
+docker compose logs cugachat | grep setup_token
 ```
 
 The last line prints a one-time **setup token**.
@@ -111,13 +111,13 @@ There's another way to get HTTPS: keep plain HTTP and use [Tailscale](docs/tails
 
 ### Setting up HTTPS
 
-You need a name for the server, and a DNS service that lets CougarChat prove it owns that name to [Let's Encrypt](https://letsencrypt.org) (the free certificate provider). Pick one of the three options below.
+You need a name for the server, and a DNS service that lets CugaChat prove it owns that name to [Let's Encrypt](https://letsencrypt.org) (the free certificate provider). Pick one of the three options below.
 
 If you chose HTTPS during install, your `.env` is already set: just do the DNS step for your option. To add HTTPS later, add the lines below to `.env`. All options start with:
 
 ```sh
 COMPOSE_PROFILES=https       # turn on HTTPS
-COUGARCHAT_BIND=127.0.0.1    # close the plain HTTP address
+CUGACHAT_BIND=127.0.0.1    # close the plain HTTP address
 ```
 
 After editing `.env`, run `docker compose up -d`, wait for the certificate (times below), and open `https://<your name>`.
@@ -127,7 +127,7 @@ After editing `.env`, run `docker compose up -d`, wait for the certificate (time
 1. Sign in at [duckdns.org](https://www.duckdns.org) and add a name, e.g. `ourchat`. In **current ip**, type the server's local IP address (e.g. `192.168.1.50`) and press **update ip**. Don't install DuckDNS's updater: it would replace the local address with your public one.
 2. Add to `.env`:
    ```sh
-   COUGARCHAT_HOST=ourchat.duckdns.org
+   CUGACHAT_HOST=ourchat.duckdns.org
    DNS_PROVIDER=duckdns
    DUCKDNS_TOKEN=<token from your DuckDNS page>
    ```
@@ -140,7 +140,7 @@ The first certificate takes a few minutes.
 2. Create an API token: **My Profile → API Tokens → Create Token → Edit zone DNS**, limited to your domain.
 3. Add to `.env`:
    ```sh
-   COUGARCHAT_HOST=chat.example.com
+   CUGACHAT_HOST=chat.example.com
    DNS_PROVIDER=cloudflare
    CLOUDFLARE_API_TOKEN=<your token>
    ```
@@ -149,7 +149,7 @@ The first certificate takes about a minute.
 
 #### Option 3: Your own domain, anywhere else (via deSEC)
 
-For domains whose DNS provider CougarChat can't update directly. Your domain stays where it is, and a free [deSEC](https://desec.io) account handles only the certificate check.
+For domains whose DNS provider CugaChat can't update directly. Your domain stays where it is, and a free [deSEC](https://desec.io) account handles only the certificate check.
 
 1. At deSEC, add a domain such as `acme.example.com`, and create a token for it.
 2. At your DNS provider, add these records:
@@ -163,7 +163,7 @@ For domains whose DNS provider CougarChat can't update directly. Your domain sta
 
 3. Add to `.env`:
    ```sh
-   COUGARCHAT_HOST=chat.example.com
+   CUGACHAT_HOST=chat.example.com
    DNS_PROVIDER=desec
    DESEC_TOKEN=<your token>
    ACME_CHALLENGE_DOMAIN=_acme-challenge.acme.example.com
@@ -185,7 +185,7 @@ The first certificate takes about 15–20 minutes.
 
 ## Using it away from home
 
-CougarChat is deliberately not on the internet. To use it on the go from your own devices, without opening your network, see [Remote access with Tailscale](docs/tailscale.md).
+CugaChat is deliberately not on the internet. To use it on the go from your own devices, without opening your network, see [Remote access with Tailscale](docs/tailscale.md).
 
 ## Updates
 
@@ -202,9 +202,9 @@ On a Mac or Windows, run `./update.sh` yourself from time to time.
 ## Backups
 
 - The database is backed up every night, and the last 14 days are kept. An admin can also press **Admin → System → Back up now**.
-- Backups stay on the same machine, so copy the `cougarchat_cougarchat-data` Docker volume somewhere else now and then, e.g. a NAS or USB drive.
+- Backups stay on the same machine, so copy the `cugachat_cugachat-data` Docker volume somewhere else now and then, e.g. a NAS or USB drive.
 - Each person can export their own chats from **Settings**.
-- Keep a copy of the encryption key that protects your DeepInfra key, too: `docker compose cp cougarchat:/keys/cougarchat_secret .`. Without it, you'd just need to re-enter the API key.
+- Keep a copy of the encryption key that protects your DeepInfra key, too: `docker compose cp cugachat:/keys/cugachat_secret .`. Without it, you'd just need to re-enter the API key.
 - If someone forgets their password, an admin can reset it in **Admin → Users**.
 
 <details>
@@ -212,19 +212,19 @@ On a Mac or Windows, run `./update.sh` yourself from time to time.
 
 **Restore a backup:**
 ```sh
-docker compose stop cougarchat
-docker run --rm -v cougarchat_cougarchat-data:/data -v "$PWD":/in alpine \
-  sh -c 'cp /in/cougarchat-YYYYMMDD-HHMMSS.db /data/cougarchat.db && rm -f /data/cougarchat.db-wal /data/cougarchat.db-shm && chown 65532:65532 /data/cougarchat.db'
-docker compose start cougarchat
+docker compose stop cugachat
+docker run --rm -v cugachat_cugachat-data:/data -v "$PWD":/in alpine \
+  sh -c 'cp /in/cugachat-YYYYMMDD-HHMMSS.db /data/cugachat.db && rm -f /data/cugachat.db-wal /data/cugachat.db-shm && chown 65532:65532 /data/cugachat.db'
+docker compose start cugachat
 ```
 
 **Move to a new computer:**
 1. Copy the install folder.
-2. Copy the `cougarchat-data`, `cougarchat-keys` and `caddy-data` Docker volumes.
+2. Copy the `cugachat-data`, `cugachat-keys` and `caddy-data` Docker volumes.
 3. Give the new computer a fixed IP, and update your DNS record if the IP changed.
 4. Run `docker compose up -d`.
 
-**Admin locked out:** `docker compose exec cougarchat /cougarchat reset-password <username>`
+**Admin locked out:** `docker compose exec cugachat /cugachat reset-password <username>`
 </details>
 
 ## Privacy and security
@@ -238,7 +238,7 @@ docker compose start cougarchat
 
 ## License
 
-[Apache License 2.0](LICENSE). You're free to use, change and share the code. The license doesn't cover the name, so please don't call a modified version CougarChat (see [NOTICE](NOTICE)).
+[Apache License 2.0](LICENSE). You're free to use, change and share the code. The license doesn't cover the name, so please don't call a modified version CugaChat (see [NOTICE](NOTICE)).
 
 ---
 

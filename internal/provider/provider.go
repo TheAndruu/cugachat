@@ -14,7 +14,7 @@ import (
 	"strings"
 	"time"
 
-	"cougarchat/internal/store"
+	"cugachat/internal/store"
 )
 
 // Message is an OpenAI-style chat message. Content is either a string or a

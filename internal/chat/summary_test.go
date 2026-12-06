@@ -7,8 +7,8 @@ import (
 	"strings"
 	"testing"
 
-	"cougarchat/internal/provider"
-	"cougarchat/internal/store"
+	"cugachat/internal/provider"
+	"cugachat/internal/store"
 )
 
 // chatItems makes n alternating user/assistant messages of about tok tokens each.

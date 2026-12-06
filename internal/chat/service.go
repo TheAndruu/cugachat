@@ -14,12 +14,12 @@ import (
 	"sync"
 	"time"
 
-	"cougarchat/internal/provider"
-	"cougarchat/internal/secrets"
-	"cougarchat/internal/store"
-	"cougarchat/internal/textextract"
-	"cougarchat/internal/tools/fetch"
-	"cougarchat/internal/tools/search"
+	"cugachat/internal/provider"
+	"cugachat/internal/secrets"
+	"cugachat/internal/store"
+	"cugachat/internal/textextract"
+	"cugachat/internal/tools/fetch"
+	"cugachat/internal/tools/search"
 )
 
 const (

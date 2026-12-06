@@ -2,16 +2,16 @@
 # runs them as production does in plain HTTP mode (no Caddy). Use `make up`,
 # which also limits the app to http://localhost:8090. Separate project name, so
 # its data never mixes with a real deployment on the same machine.
-name: cougarchat-local
+name: cugachat-local
 
 services:
-  cougarchat:
+  cugachat:
     build:
       context: ..
       args:
         VERSION: local
-    image: cougarchat:local
+    image: cugachat:local
 
   searxng:
     build: ./searxng
-    image: cougarchat-searxng:local
+    image: cugachat-searxng:local

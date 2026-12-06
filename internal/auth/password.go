@@ -68,7 +68,7 @@ func CheckPassword(hash, pw string) bool {
 }
 
 // dummyHash lets failed lookups of unknown usernames cost the same as real checks.
-var dummyHash, _ = HashPassword("cougarchat-timing-equalizer")
+var dummyHash, _ = HashPassword("cugachat-timing-equalizer")
 
 func CheckPasswordOrDummy(hash, pw string) bool {
 	if hash == "" {

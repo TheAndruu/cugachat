@@ -1,4 +1,4 @@
-module cougarchat
+module cugachat
 
 go 1.27.4
 

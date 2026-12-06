@@ -30,12 +30,12 @@
   }
 </script>
 
-<AuthLayout title="Welcome to CougarChat" subtitle="Create the admin account">
+<AuthLayout title="Welcome to CugaChat" subtitle="Create the admin account">
   <form onsubmit={submit} class="flex flex-col gap-4">
     <div>
       <label class="label" for="t">Setup token</label>
       <input id="t" class="input font-mono" bind:value={token} autocomplete="off" autocapitalize="none" spellcheck="false" required />
-      <p class="mt-1 text-xs text-muted">Printed in the server log on first start (<code>docker compose logs cougarchat</code>).</p>
+      <p class="mt-1 text-xs text-muted">Printed in the server log on first start (<code>docker compose logs cugachat</code>).</p>
     </div>
     <div>
       <label class="label" for="u">Username</label>

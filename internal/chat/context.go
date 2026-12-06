@@ -3,8 +3,8 @@ package chat
 import (
 	"context"
 
-	"cougarchat/internal/provider"
-	"cougarchat/internal/store"
+	"cugachat/internal/provider"
+	"cugachat/internal/store"
 )
 
 // ContextEstimate describes what the next request in a chat would send to

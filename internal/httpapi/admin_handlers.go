@@ -11,11 +11,11 @@ import (
 	"strings"
 	"time"
 
-	"cougarchat/internal/attach"
-	"cougarchat/internal/auth"
-	"cougarchat/internal/provider"
-	"cougarchat/internal/store"
-	"cougarchat/internal/tools/search"
+	"cugachat/internal/attach"
+	"cugachat/internal/auth"
+	"cugachat/internal/provider"
+	"cugachat/internal/store"
+	"cugachat/internal/tools/search"
 )
 
 // --- users ---

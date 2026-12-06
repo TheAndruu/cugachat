@@ -1,6 +1,6 @@
 {
-  "name": "CougarChat",
-  "short_name": "CougarChat",
+  "name": "CugaChat",
+  "short_name": "CugaChat",
   "description": "Private family AI chat",
   "start_url": "/",
   "scope": "/",

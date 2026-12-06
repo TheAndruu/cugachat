@@ -17,7 +17,7 @@ export function setAuthHandlers(unauth: () => void, pwChange: () => void) {
 }
 
 async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
-  const headers: Record<string, string> = { 'X-CougarChat': '1' };
+  const headers: Record<string, string> = { 'X-CugaChat': '1' };
   let payload: BodyInit | undefined;
   if (body instanceof FormData) {
     payload = body;

@@ -1,20 +1,20 @@
 # Remote access with Tailscale
 
-CougarChat is meant to be reachable only on your home network. If you also want to use it away from home on your own phones and laptops, [Tailscale](https://tailscale.com) is a safe way to do that:
+CugaChat is meant to be reachable only on your home network. If you also want to use it away from home on your own phones and laptops, [Tailscale](https://tailscale.com) is a safe way to do that:
 
 - It creates a private network between **your own devices**, wherever they are.
-- Nothing is opened on your router, and CougarChat stays invisible to the rest of the internet.
+- Nothing is opened on your router, and CugaChat stays invisible to the rest of the internet.
 - The free personal plan is enough for a household.
 
-CougarChat doesn't need any changes for this. Tailscale runs on the server computer itself, not inside CougarChat.
+CugaChat doesn't need any changes for this. Tailscale runs on the server computer itself, not inside CugaChat.
 
 ## 1. Install Tailscale
 
-1. Install Tailscale on the computer that runs CougarChat ([instructions](https://tailscale.com/download)), and sign in.
+1. Install Tailscale on the computer that runs CugaChat ([instructions](https://tailscale.com/download)), and sign in.
 2. Install the Tailscale app on each phone and laptop that should have access, and sign in to the same Tailscale account.
    - Family members can use their own Tailscale accounts instead: share the server with them from the Tailscale admin console (**Machines → … → Share**).
 
-Then pick the option that matches how you set up CougarChat.
+Then pick the option that matches how you set up CugaChat.
 
 ## 2a. You set up HTTPS with your own name
 
@@ -40,10 +40,10 @@ Tailscale can give the server an HTTPS address of its own, so you don't need Duc
    sudo tailscale serve --bg 8080
    ```
 
-CougarChat is now at `https://<server-name>.<your-tailnet>.ts.net`, with a real certificate, from any of your Tailscale devices, at home or away. Phones can add it to their home screen. This works even with `COUGARCHAT_BIND=127.0.0.1` in `.env`, because Tailscale connects to the app from the server itself.
+CugaChat is now at `https://<server-name>.<your-tailnet>.ts.net`, with a real certificate, from any of your Tailscale devices, at home or away. Phones can add it to their home screen. This works even with `CUGACHAT_BIND=127.0.0.1` in `.env`, because Tailscale connects to the app from the server itself.
 
 The catch is that every device needs the Tailscale app, even at home.
 
 ## Don't use Tailscale Funnel
 
-Tailscale has a feature called **Funnel** that publishes a service to the whole internet. Don't turn it on for CougarChat. The point is that only your own devices can reach it.
+Tailscale has a feature called **Funnel** that publishes a service to the whole internet. Don't turn it on for CugaChat. The point is that only your own devices can reach it.

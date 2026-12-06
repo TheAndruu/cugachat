@@ -21,13 +21,13 @@ import (
 	"testing"
 	"time"
 
-	"cougarchat/internal/auth"
-	"cougarchat/internal/chat"
-	"cougarchat/internal/provider"
-	"cougarchat/internal/secrets"
-	"cougarchat/internal/store"
-	"cougarchat/internal/tools/fetch"
-	"cougarchat/internal/tools/search"
+	"cugachat/internal/auth"
+	"cugachat/internal/chat"
+	"cugachat/internal/provider"
+	"cugachat/internal/secrets"
+	"cugachat/internal/store"
+	"cugachat/internal/tools/fetch"
+	"cugachat/internal/tools/search"
 )
 
 // fakeProvider scripts replies: if tools are offered and no tool result is in
@@ -158,7 +158,7 @@ func (h *harness) do(c *http.Client, method, path string, body any, out any) int
 	}
 	req, _ := http.NewRequest(method, h.srv.URL+path, r)
 	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("X-CougarChat", "1")
+	req.Header.Set("X-CugaChat", "1")
 	resp, err := c.Do(req)
 	if err != nil {
 		h.t.Fatal(err)
@@ -820,7 +820,7 @@ func TestImageWithoutText(t *testing.T) {
 	mw.Close()
 	req, _ := http.NewRequest("POST", h.srv.URL+"/api/attachments", &body)
 	req.Header.Set("Content-Type", mw.FormDataContentType())
-	req.Header.Set("X-CougarChat", "1")
+	req.Header.Set("X-CugaChat", "1")
 	resp, err := admin.Do(req)
 	if err != nil {
 		t.Fatal(err)

@@ -16,7 +16,7 @@ import (
 // MetricsPassword is SearXNG's general.open_metrics value, set in
 // deploy/searxng/settings.yml. It isn't a secret: SearXNG is only reachable
 // on the compose network, and /metrics only exposes per-engine timings.
-const MetricsPassword = "cougarchat-internal"
+const MetricsPassword = "cugachat-internal"
 
 // EngineStats describes one SearXNG engine since SearXNG last started.
 type EngineStats struct {
@@ -68,7 +68,7 @@ func (s *SearXNG) Stats(ctx context.Context) (*Stats, error) {
 		return e
 	}
 	for _, e := range cfg.Engines {
-		// CougarChat searches the default ("general") category; other enabled
+		// CugaChat searches the default ("general") category; other enabled
 		// engines only show up below if they've actually been used.
 		if e.Enabled && slices.Contains(e.Categories, "general") {
 			get(e.Name).Enabled = true
@@ -131,7 +131,7 @@ func (s *SearXNG) do(ctx context.Context, url string, auth bool) (*http.Response
 		return nil, fmt.Errorf("bad SearXNG URL: %w", err)
 	}
 	if auth {
-		req.SetBasicAuth("cougarchat", MetricsPassword)
+		req.SetBasicAuth("cugachat", MetricsPassword)
 	}
 	c := s.Client
 	if c == nil {

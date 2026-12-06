@@ -11,8 +11,8 @@ import (
 	"strconv"
 	"strings"
 
-	"cougarchat/internal/store"
-	"cougarchat/internal/textextract"
+	"cugachat/internal/store"
+	"cugachat/internal/textextract"
 )
 
 const (
