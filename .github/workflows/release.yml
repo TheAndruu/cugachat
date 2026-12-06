@@ -1,8 +1,8 @@
 # Builds the app, SearXNG and Caddy images for amd64 + arm64, tests and scans them,
 # and moves :stable only when everything passes. Servers pull only :stable.
 #
-# The nightly run exists for Dependabot: merges done by auto-merge (which uses
-# GITHUB_TOKEN) don't trigger push workflows, so each night this releases
+# The nightly run exists for Dependabot: ci.yml merges its PRs with
+# GITHUB_TOKEN, and those merges don't trigger push workflows, so each night this releases
 # master if that commit hasn't been released yet. It runs at 08:00 UTC
 # (3-4am US Eastern), before the servers' 4:30 update.
 name: release
@@ -53,6 +53,11 @@ jobs:
   test:
     needs: check
     if: needs.check.outputs.needed == 'true'
+    # ci.yml's automerge job asks for these; it never runs here (only on
+    # Dependabot PRs), but a called workflow can't ask for more than its caller.
+    permissions:
+      contents: write
+      pull-requests: write
     uses: ./.github/workflows/ci.yml
 
   build:

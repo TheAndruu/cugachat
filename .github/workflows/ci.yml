@@ -96,3 +96,25 @@ jobs:
           tags: caddy-test
       - name: Smoke-test Caddy (plugin, config, health, HTTPS proxy)
         run: deploy/caddy/smoke-test.sh caddy-test
+
+  # Merges Dependabot's patch, minor and digest updates once every check above
+  # has passed. This replaces GitHub's auto-merge and branch protection, which
+  # private repos on GitHub Free don't have. If any check fails, this job is
+  # skipped and the PR waits for you. Major version bumps always wait for you.
+  # Merges made with GITHUB_TOKEN don't start release.yml; its nightly run
+  # releases them.
+  automerge:
+    needs: [web, go, caddy, docker]
+    runs-on: ubuntu-latest
+    if: github.event_name == 'pull_request' && github.event.pull_request.user.login == 'dependabot[bot]'
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - id: meta
+        uses: dependabot/fetch-metadata@v3
+      - if: steps.meta.outputs.update-type != 'version-update:semver-major'
+        run: gh pr merge --squash "$PR_URL"
+        env:
+          PR_URL: ${{ github.event.pull_request.html_url }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
