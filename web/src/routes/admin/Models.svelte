@@ -343,7 +343,7 @@
                   <Toggle checked={m.supports_tools} label="Tools" onchange={(v) => patchModel(m, { supports_tools: v })} />
                 </div>
                 <div class="flex items-center justify-between text-sm">
-                  <span>Accepts images</span>
+                  <span>Vision (can see attached images)</span>
                   <Toggle checked={m.supports_vision} label="Vision" onchange={(v) => patchModel(m, { supports_vision: v })} />
                 </div>
                 <div>

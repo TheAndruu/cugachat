@@ -42,7 +42,7 @@
             {#if m.zdr}<span class="badge bg-accent-soft text-ok" title="Zero data retention">ZDR</span>{/if}
             {#if m.reasoning}<span class="badge bg-surface-2 text-muted">reasoning</span>{/if}
             {#if m.supports_tools}<span class="badge bg-surface-2 text-muted" title="Can search the web">web search</span>{/if}
-            {#if m.supports_vision}<span class="badge bg-surface-2 text-muted" title="Accepts images">images</span>{/if}
+            {#if m.supports_vision}<span class="badge bg-surface-2 text-muted" title="Can see images you attach">vision</span>{/if}
             {#if m.context_length}<span class="badge bg-surface-2 text-muted" title="Context window">{contextLabel(m.context_length)} context</span>{/if}
           </div>
           <div class="mt-1 text-xs text-muted">
