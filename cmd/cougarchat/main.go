@@ -167,10 +167,16 @@ func serve() error {
 	return httpSrv.Shutdown(sctx)
 }
 
+// maintenanceHour is when the nightly jobs run, in the server's time zone (TZ).
+const maintenanceHour = 3
+
 // maintenance runs periodic jobs: trash purge, session cleanup, nightly
 // backup, and a daily model sync that auto-disables models that lost ZDR.
+// They run shortly after start, then nightly at maintenanceHour. The startup
+// run skips the backup if a recent one exists, so restarts don't pile up
+// backups.
 func maintenance(ctx context.Context, st *store.Store, srv *httpapi.Server, cfg config.Config, log *slog.Logger) {
-	run := func() {
+	run := func(startup bool) {
 		if c, d, err := st.Purge(ctx, cfg.UploadsDir()); err != nil {
 			log.Error("purge", "err", err)
 		} else if c+d > 0 {
@@ -179,7 +185,9 @@ func maintenance(ctx context.Context, st *store.Store, srv *httpapi.Server, cfg 
 		if err := st.DeleteExpiredSessions(ctx); err != nil {
 			log.Error("session cleanup", "err", err)
 		}
-		if name, err := st.Backup(ctx, cfg.BackupsDir(), 14); err != nil {
+		if startup && recentBackup(cfg.BackupsDir(), 20*time.Hour) {
+			log.Info("backup skipped: a recent one exists")
+		} else if name, err := st.Backup(ctx, cfg.BackupsDir(), 14); err != nil {
 			log.Error("backup", "err", err)
 		} else {
 			log.Info("backup written", "file", name)
@@ -192,18 +200,34 @@ func maintenance(ctx context.Context, st *store.Store, srv *httpapi.Server, cfg 
 			log.Info("models synced", "total", res.Total, "added", res.Added, "auto_disabled", len(res.AutoDisabled), "failed", res.Failed)
 		}
 	}
-	// First run shortly after start, then daily.
 	t := time.NewTimer(2 * time.Minute)
 	defer t.Stop()
+	startup := true
 	for {
 		select {
 		case <-ctx.Done():
 			return
 		case <-t.C:
-			run()
-			t.Reset(24 * time.Hour)
+			run(startup)
+			startup = false
+			t.Reset(time.Until(nextAt(time.Now(), maintenanceHour)))
 		}
 	}
+}
+
+// nextAt is the next time after now that the local clock reads hour:00.
+func nextAt(now time.Time, hour int) time.Time {
+	next := time.Date(now.Year(), now.Month(), now.Day(), hour, 0, 0, 0, now.Location())
+	if !next.After(now) {
+		next = next.AddDate(0, 0, 1)
+	}
+	return next
+}
+
+// recentBackup reports whether the newest backup is younger than maxAge.
+func recentBackup(dir string, maxAge time.Duration) bool {
+	files, err := store.ListBackups(dir)
+	return err == nil && len(files) > 0 && time.Since(time.UnixMilli(files[0].CreatedAt)) < maxAge
 }
 
 func healthcheck() error {
