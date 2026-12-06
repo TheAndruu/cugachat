@@ -48,7 +48,7 @@
         <button class="btn-outline" onclick={backup} disabled={busy}>Back up now</button>
       </div>
       <p class="mb-3 text-sm text-muted">
-        A snapshot is written nightly to <code>/data/backups</code> (newest 14 kept). Copy that folder off the device for real safety.
+        A snapshot is written nightly around 3 am to <code>/data/backups</code>, keeping one per day for the last 14 days. Copy that folder off the device for real safety.
       </p>
       <ul class="divide-y divide-line text-sm">
         {#each info.backups as b (b.name)}

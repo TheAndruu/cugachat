@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -217,17 +218,40 @@ func TestSyncModelsAutoDisablesLostZDR(t *testing.T) {
 	}
 }
 
-func TestBackupRotation(t *testing.T) {
+func TestBackupKeepsOnePerDay(t *testing.T) {
 	s := newTestStore(t)
 	dir := t.TempDir()
-	for i := 0; i < 3; i++ {
-		if _, err := s.Backup(context.Background(), dir, 2); err != nil {
+	// Older backups: two on Dec 1, one on Dec 2, three on Dec 3 (times
+	// in UTC, chosen to fall on the same local day in US time zones too).
+	for _, n := range []string{"20261201-150000", "20261201-160000", "20261202-150000",
+		"20261203-150000", "20261203-160000", "20261203-170000"} {
+		if err := os.WriteFile(filepath.Join(dir, "cougarchat-"+n+".db"), []byte("x"), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		time.Sleep(1100 * time.Millisecond) // names have second resolution
+	}
+	// A new backup today, keeping 3 days: today, Dec 3's newest, Dec 2.
+	name, err := s.Backup(context.Background(), dir, 3)
+	if err != nil {
+		t.Fatal(err)
 	}
 	files, _ := ListBackups(dir)
-	if len(files) != 2 {
-		t.Fatalf("want 2 backups kept, got %d", len(files))
+	var got []string
+	for _, f := range files {
+		got = append(got, f.Name)
+	}
+	want := []string{name, "cougarchat-20261203-170000.db", "cougarchat-20261202-150000.db"}
+	if strings.Join(got, ",") != strings.Join(want, ",") {
+		t.Fatalf("kept %v, want %v", got, want)
+	}
+	// A second backup the same day replaces the first rather than pushing
+	// out an older day.
+	time.Sleep(1100 * time.Millisecond) // names have second resolution
+	name2, err := s.Backup(context.Background(), dir, 3)
+	if err != nil {
+		t.Fatal(err)
+	}
+	files, _ = ListBackups(dir)
+	if len(files) != 3 || files[0].Name != name2 || files[2].Name != "cougarchat-20261202-150000.db" {
+		t.Fatalf("after second backup today: %+v", files)
 	}
 }

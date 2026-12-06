@@ -211,7 +211,9 @@ type BackupFile struct {
 	CreatedAt int64  `json:"created_at"`
 }
 
-// Backup writes a consistent snapshot with VACUUM INTO and keeps the newest `keep`.
+// Backup writes a consistent snapshot with VACUUM INTO, then keeps one
+// backup per calendar day (that day's newest) for the `keep` most recent
+// days, so a burst of backups (e.g. restarts) can't push out older days.
 func (s *Store) Backup(ctx context.Context, dir string, keep int) (string, error) {
 	if err := os.MkdirAll(dir, 0o750); err != nil {
 		return "", err
@@ -221,14 +223,24 @@ func (s *Store) Backup(ctx context.Context, dir string, keep int) (string, error
 	if _, err := s.DB.ExecContext(ctx, `VACUUM INTO ?`, path); err != nil {
 		return "", err
 	}
-	files, err := ListBackups(dir)
+	return name, pruneBackups(dir, keep)
+}
+
+func pruneBackups(dir string, keep int) error {
+	files, err := ListBackups(dir) // newest first
 	if err != nil {
-		return name, err
+		return err
 	}
-	for i := keep; i < len(files); i++ {
-		_ = os.Remove(filepath.Join(dir, files[i].Name))
+	seen := map[string]bool{}
+	for _, f := range files {
+		day := time.UnixMilli(f.CreatedAt).In(time.Local).Format("2006-01-02")
+		if seen[day] || len(seen) >= keep {
+			_ = os.Remove(filepath.Join(dir, f.Name))
+			continue
+		}
+		seen[day] = true
 	}
-	return name, nil
+	return nil
 }
 
 // ListBackups returns backups newest first.
@@ -249,7 +261,13 @@ func ListBackups(dir string) ([]BackupFile, error) {
 		if err != nil {
 			continue
 		}
-		out = append(out, BackupFile{Name: e.Name(), Size: info.Size(), CreatedAt: info.ModTime().UnixMilli()})
+		// The name holds the UTC time it was written, which survives copying
+		// the folder elsewhere; fall back to the file's modification time.
+		created := info.ModTime()
+		if t, err := time.Parse("20060102-150405", strings.TrimSuffix(strings.TrimPrefix(e.Name(), "cougarchat-"), ".db")); err == nil {
+			created = t
+		}
+		out = append(out, BackupFile{Name: e.Name(), Size: info.Size(), CreatedAt: created.UnixMilli()})
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Name > out[j].Name })
 	return out, nil
