@@ -10,6 +10,7 @@
   import { app } from '../lib/app.svelte';
   import { link, router } from '../lib/router.svelte';
   import { deepestLeaf, defaultLeaf, pathTo, siblings } from '../lib/tree';
+  import { canRecord } from '../lib/recorder';
   import type { Attachment, ContextEstimate, Conversation, Message, ReasoningEffort, Summary, ToolStep } from '../lib/types';
 
   let { id }: { id?: string } = $props();
@@ -44,6 +45,7 @@
   const busy = $derived(messages.some((m) => m.status === 'streaming'));
   const model = $derived(app.models.find((m) => m.id === modelId));
   const webAvailable = $derived(!!app.config?.web_search_enabled);
+  const sttAvailable = $derived(!!app.config?.stt_enabled && canRecord());
   const composerDisabled = $derived(app.models.length === 0 || !!conv?.deleted_at);
 
   // --- context estimate for the meter in the composer ---
@@ -437,6 +439,8 @@
       supportsVision={!!model?.supports_vision}
       context={contextEst}
       disabled={composerDisabled}
+      {sttAvailable}
+      sttMaxSeconds={app.config?.stt_max_seconds ?? 120}
       onSend={(c, a) => send(c, a)}
       onStop={stop}
     />

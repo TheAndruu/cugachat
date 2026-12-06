@@ -87,6 +87,7 @@ func (s *Server) Handler() http.Handler {
 	u("DELETE /api/attachments/{id}", s.deleteAttachment)
 	u("GET /api/search", s.search)
 	u("GET /api/export", s.export)
+	u("POST /api/stt/transcribe", s.transcribe)
 
 	// admin
 	a := func(pattern string, h http.HandlerFunc) { mux.Handle(pattern, s.requireUser(h, true)) }
@@ -105,6 +106,11 @@ func (s *Server) Handler() http.Handler {
 	a("PUT /api/admin/settings", s.adminSetSettings)
 	a("POST /api/admin/search/test", s.adminTestSearch)
 	a("GET /api/admin/search/stats", s.adminSearchStats)
+	a("GET /api/admin/stt/key", s.adminGetSTTKey)
+	a("PUT /api/admin/stt/key", s.adminSetSTTKey)
+	a("DELETE /api/admin/stt/key", s.adminDeleteSTTKey)
+	a("POST /api/admin/stt/models", s.adminSTTModels)
+	a("POST /api/admin/stt/test", s.adminTestSTT)
 	a("GET /api/admin/usage", s.adminUsage)
 	a("GET /api/admin/system", s.adminSystem)
 	a("POST /api/admin/backup", s.adminBackup)
@@ -130,7 +136,7 @@ func (s *Server) securityHeaders(next http.Handler) http.Handler {
 		h.Set("X-Content-Type-Options", "nosniff")
 		h.Set("Referrer-Policy", "no-referrer")
 		h.Set("X-Frame-Options", "DENY")
-		h.Set("Permissions-Policy", "camera=(self), microphone=(), geolocation=(), interest-cohort=()")
+		h.Set("Permissions-Policy", "camera=(self), microphone=(self), geolocation=(), interest-cohort=()")
 		h.Set("Cross-Origin-Opener-Policy", "same-origin")
 		next.ServeHTTP(w, r)
 	})

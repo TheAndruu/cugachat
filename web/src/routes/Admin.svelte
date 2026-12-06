@@ -3,6 +3,7 @@
   import Users from './admin/Users.svelte';
   import Models from './admin/Models.svelte';
   import WebSearch from './admin/WebSearch.svelte';
+  import Speech from './admin/Speech.svelte';
   import Usage from './admin/Usage.svelte';
   import System from './admin/System.svelte';
   import { link } from '../lib/router.svelte';
@@ -12,6 +13,7 @@
     ['users', 'Users'],
     ['models', 'Models'],
     ['search', 'Web search'],
+    ['speech', 'Speech'],
     ['usage', 'Usage'],
     ['system', 'System'],
   ];
@@ -31,6 +33,7 @@
   {#if tab === 'users'}<Users />
   {:else if tab === 'models'}<Models />
   {:else if tab === 'search'}<WebSearch />
+  {:else if tab === 'speech'}<Speech />
   {:else if tab === 'usage'}<Usage />
   {:else if tab === 'system'}<System />
   {/if}

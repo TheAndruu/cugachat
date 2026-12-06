@@ -417,6 +417,24 @@ func (s *Server) adminSetSettings(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	st.STTBaseURL = strings.TrimRight(strings.TrimSpace(st.STTBaseURL), "/")
+	if st.STTBaseURL != "" && !validSTTURL(st.STTBaseURL) {
+		writeError(w, http.StatusBadRequest, "speech server URL must be an http(s) URL")
+		return
+	}
+	st.STTModel = strings.TrimSpace(st.STTModel)
+	st.STTLanguage = strings.ToLower(strings.TrimSpace(st.STTLanguage))
+	if st.STTLanguage != "" && !sttLanguage.MatchString(st.STTLanguage) {
+		writeError(w, http.StatusBadRequest, "language should be a two-letter code such as \"en\", or empty to detect it")
+		return
+	}
+	if st.STTMaxSeconds < 5 || st.STTMaxSeconds > 600 {
+		st.STTMaxSeconds = 120
+	}
+	if st.STTEnabled && (st.STTBaseURL == "" || st.STTModel == "") {
+		writeError(w, http.StatusBadRequest, "set the speech server URL and model before turning speech to text on")
+		return
+	}
 	if st.SearchResults < 1 || st.SearchResults > 20 {
 		st.SearchResults = 6
 	}

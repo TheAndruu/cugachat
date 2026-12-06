@@ -18,6 +18,14 @@ type SystemSettings struct {
 	FetchEnabled     bool   `json:"fetch_enabled"`
 	TitleModelID     int64  `json:"title_model_id"`
 	DefaultModelID   int64  `json:"default_model_id"`
+
+	// Speech to text through an OpenAI-compatible server. The API key is
+	// stored separately, encrypted (see GetSTTKey).
+	STTEnabled    bool   `json:"stt_enabled"`
+	STTBaseURL    string `json:"stt_base_url"`
+	STTModel      string `json:"stt_model"`
+	STTLanguage   string `json:"stt_language"`
+	STTMaxSeconds int    `json:"stt_max_seconds"`
 }
 
 func DefaultSystemSettings() SystemSettings {
@@ -28,6 +36,7 @@ func DefaultSystemSettings() SystemSettings {
 		SearchResults:    6,
 		SafeSearch:       1,
 		FetchEnabled:     true,
+		STTMaxSeconds:    120,
 	}
 }
 
@@ -49,6 +58,48 @@ func (s *Store) SetSystemSettings(ctx context.Context, st SystemSettings) error 
 	b, _ := json.Marshal(st)
 	_, err := s.DB.ExecContext(ctx, `INSERT INTO settings(key, value) VALUES ('system', ?)
 		ON CONFLICT(key) DO UPDATE SET value = excluded.value`, string(b))
+	return err
+}
+
+// --- speech-to-text key ---
+
+// STTKey is the speech server's API key, sealed by the caller.
+type STTKey struct {
+	KeyEnc    []byte `json:"enc"`
+	Last4     string `json:"last4"`
+	UpdatedAt int64  `json:"updated_at"`
+}
+
+const sttKeySetting = "stt_api_key"
+
+func (s *Store) GetSTTKey(ctx context.Context) (*STTKey, error) {
+	var raw string
+	err := s.DB.QueryRowContext(ctx, `SELECT value FROM settings WHERE key = ?`, sttKeySetting).Scan(&raw)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, ErrNotFound
+	}
+	if err != nil {
+		return nil, err
+	}
+	var k STTKey
+	if err := json.Unmarshal([]byte(raw), &k); err != nil {
+		return nil, err
+	}
+	if len(k.KeyEnc) == 0 {
+		return nil, ErrNotFound
+	}
+	return &k, nil
+}
+
+func (s *Store) SetSTTKey(ctx context.Context, enc []byte, last4 string) error {
+	b, _ := json.Marshal(STTKey{KeyEnc: enc, Last4: last4, UpdatedAt: now()})
+	_, err := s.DB.ExecContext(ctx, `INSERT INTO settings(key, value) VALUES (?, ?)
+		ON CONFLICT(key) DO UPDATE SET value = excluded.value`, sttKeySetting, string(b))
+	return err
+}
+
+func (s *Store) DeleteSTTKey(ctx context.Context) error {
+	_, err := s.DB.ExecContext(ctx, `DELETE FROM settings WHERE key = ?`, sttKeySetting)
 	return err
 }
 

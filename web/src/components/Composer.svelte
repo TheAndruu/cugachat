@@ -5,6 +5,8 @@
   import { app } from '../lib/app.svelte';
   import type { Attachment, ContextEstimate, ReasoningEffort, ReasoningMode } from '../lib/types';
   import { isTouch, prepareImage } from '../lib/util';
+  import { filenameFor, formatSeconds, pickMimeType } from '../lib/recorder';
+  import { onDestroy } from 'svelte';
 
   let {
     busy,
@@ -16,6 +18,8 @@
     supportsVision,
     context = null,
     disabled = false,
+    sttAvailable = false,
+    sttMaxSeconds = 120,
     onSend,
     onStop,
   }: {
@@ -28,6 +32,8 @@
     supportsVision: boolean;
     context?: ContextEstimate | null;
     disabled?: boolean;
+    sttAvailable?: boolean;
+    sttMaxSeconds?: number;
     onSend: (content: string, attachments: Attachment[]) => Promise<boolean>;
     onStop: () => void;
   } = $props();
@@ -132,6 +138,112 @@
     }
   }
 
+  // --- voice input: record, send to the server for transcription, insert the text ---
+
+  let recState = $state<'idle' | 'recording' | 'transcribing'>('idle');
+  let elapsed = $state(0);
+  let recorder: MediaRecorder | null = null;
+  let stream: MediaStream | null = null;
+  let chunks: Blob[] = [];
+  let timer: ReturnType<typeof setInterval> | undefined;
+  let cancelled = false;
+
+  function releaseMic() {
+    clearInterval(timer);
+    window.removeEventListener('keydown', onRecKey);
+    stream?.getTracks().forEach((t) => t.stop());
+    stream = null;
+    recorder = null;
+  }
+
+  function onRecKey(e: KeyboardEvent) {
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      cancelRecording();
+    }
+  }
+
+  async function startRecording() {
+    if (recState !== 'idle') return;
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    } catch (e) {
+      const denied = e instanceof DOMException && (e.name === 'NotAllowedError' || e.name === 'SecurityError');
+      app.toast(denied ? 'Microphone access was blocked. Allow it in your browser settings.' : 'No microphone found.', 'error');
+      return;
+    }
+    const mimeType = pickMimeType((t) => MediaRecorder.isTypeSupported(t));
+    recorder = new MediaRecorder(stream, mimeType ? { mimeType } : undefined);
+    chunks = [];
+    cancelled = false;
+    recorder.ondataavailable = (e) => e.data.size && chunks.push(e.data);
+    recorder.onstop = () => {
+      const type = recorder?.mimeType || mimeType || 'audio/webm';
+      releaseMic();
+      if (cancelled || !chunks.length) {
+        recState = 'idle';
+        return;
+      }
+      transcribe(new Blob(chunks, { type }));
+    };
+    recorder.start(1000);
+    recState = 'recording';
+    elapsed = 0;
+    const started = Date.now();
+    timer = setInterval(() => {
+      elapsed = (Date.now() - started) / 1000;
+      if (elapsed >= sttMaxSeconds) stopRecording();
+    }, 250);
+    window.addEventListener('keydown', onRecKey);
+  }
+
+  function stopRecording() {
+    if (recorder?.state === 'recording') recorder.stop();
+  }
+
+  function cancelRecording() {
+    cancelled = true;
+    stopRecording();
+  }
+
+  async function transcribe(blob: Blob) {
+    recState = 'transcribing';
+    try {
+      const form = new FormData();
+      form.append('audio', blob, filenameFor(blob.type));
+      const { text: heard } = await api.upload<{ text: string }>('/api/stt/transcribe', form);
+      if (heard) insertText(heard);
+      else app.toast("Didn't catch anything. Try again closer to the mic.");
+    } catch (e) {
+      app.error(e);
+    } finally {
+      recState = 'idle';
+    }
+  }
+
+  // Inserts at the cursor (or appends), with spaces so words don't run together.
+  function insertText(t: string) {
+    const start = textarea?.selectionStart ?? text.length;
+    const end = textarea?.selectionEnd ?? text.length;
+    const before = text.slice(0, start);
+    const after = text.slice(end);
+    const pre = before && !/\s$/.test(before) ? ' ' : '';
+    const post = after && !/^\s/.test(after) ? ' ' : '';
+    text = before + pre + t + post + after;
+    const caret = (before + pre + t).length;
+    requestAnimationFrame(() => {
+      autosize();
+      textarea?.focus();
+      textarea?.setSelectionRange(caret, caret);
+    });
+  }
+
+  onDestroy(() => {
+    cancelled = true;
+    if (recorder?.state === 'recording') recorder.stop();
+    releaseMic();
+  });
+
   export function focus() {
     textarea?.focus();
   }
@@ -196,6 +308,30 @@
       <button class="icon-btn" onclick={() => fileInput?.click()} aria-label="Attach files" {disabled}>
         <Icon name="paperclip" />
       </button>
+      {#if sttAvailable}
+        {#if recState === 'recording'}
+          <button
+            class="flex h-9 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full bg-danger-soft px-3 text-sm text-danger"
+            onclick={stopRecording}
+            aria-label="Stop recording and transcribe"
+            title="Stop and transcribe (Esc to cancel)"
+          >
+            <span class="size-2 animate-pulse rounded-full bg-danger"></span>
+            <span class="tabular-nums">{formatSeconds(elapsed)}</span>
+            <Icon name="stop" size={14} />
+          </button>
+        {:else}
+          <button
+            class="icon-btn"
+            onclick={startRecording}
+            aria-label={recState === 'transcribing' ? 'Transcribing' : 'Dictate'}
+            title={recState === 'transcribing' ? 'Transcribing…' : 'Dictate'}
+            disabled={disabled || recState === 'transcribing'}
+          >
+            <Icon name="mic" class={recState === 'transcribing' ? 'animate-pulse' : ''} />
+          </button>
+        {/if}
+      {/if}
       {#if webAvailable}
         <button
           class="flex h-9 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full px-3 text-sm transition-colors {webOn

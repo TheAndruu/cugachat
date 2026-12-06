@@ -124,6 +124,8 @@ export interface Config {
   default_model_id: number;
   zdr_only: boolean;
   version: string;
+  stt_enabled?: boolean;
+  stt_max_seconds?: number;
 }
 
 export interface SearchHit {
@@ -169,6 +171,17 @@ export interface SystemSettings {
   fetch_enabled: boolean;
   title_model_id: number;
   default_model_id: number;
+  stt_enabled: boolean;
+  stt_base_url: string;
+  stt_model: string;
+  stt_language: string;
+  stt_max_seconds: number;
+}
+
+export interface STTKeyStatus {
+  configured: boolean;
+  last4?: string;
+  updated_at?: number;
 }
 
 export interface UsageRow {

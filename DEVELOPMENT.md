@@ -28,6 +28,7 @@ make docker   # multi-arch image build
   - `provider/deepinfra`: the inference provider
   - `tools/{search,fetch}`: web search and link reading
   - `attach`: uploads
+  - `stt`: the client for an OpenAI-compatible speech-to-text server
   - `httpapi`: the JSON API
 - `web/`: the Svelte 5 and Tailwind frontend, embedded into the binary.
 - `deploy/`:
@@ -116,6 +117,21 @@ One-time setup in the fork:
 - **Photos** are downscaled and re-encoded in the browser before upload, which strips EXIF data.
 - **No container is given the Docker socket.** The updater runs on the host.
 - **Hardened containers:** the app and Caddy run as non-root, read-only, distroless containers with all capabilities dropped.
+
+## Speech to text
+
+Admins can turn on a microphone button in the composer under **Admin → Speech**. It works with any OpenAI-compatible server, such as a local whisper server or a provider with zero data retention. The admin sets:
+
+- the base URL (the part before `/audio/transcriptions`, usually ending in `/v1`);
+- an optional API key, encrypted at rest like provider keys;
+- the model (**Load models** lists them from `GET {base}/models`);
+- an optional language and the longest allowed recording.
+
+**Test** transcribes a short built-in clip (`internal/stt/sample.wav`) using the settings on screen, before they are saved.
+
+- **Audio goes through CugaChat.** The browser posts the recording to `POST /api/stt/transcribe`, and the server forwards it with the key. Browsers never see the key or the speech server, and the CSP stays `connect-src 'self'`.
+- **Nothing is stored or logged.** Audio and transcripts are not kept; only sizes and timings are logged.
+- **HTTPS is required.** Browsers allow the microphone only over HTTPS or on localhost. On a plain-HTTP LAN address the button stays hidden. `Permissions-Policy` allows `microphone=(self)`.
 
 ## Adding an inference provider
 
