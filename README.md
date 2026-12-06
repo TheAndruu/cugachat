@@ -236,6 +236,10 @@ docker compose start cougarchat
 - When the AI reads a link, it can't be tricked into reaching devices on your home network.
 - The app never loads anything from other sites, so AI replies can't contain tracking images.
 
+## License
+
+[Apache License 2.0](LICENSE). You're free to use, change and share the code. The license doesn't cover the name, so please don't call a modified version CougarChat (see [NOTICE](NOTICE)).
+
 ---
 
-Developers: building from source, the project layout and how releases work are in [DEVELOPMENT.md](DEVELOPMENT.md).
+Developers: building from source, the project layout and how releases work are in [DEVELOPMENT.md](DEVELOPMENT.md). Before opening a pull request, read [CONTRIBUTING.md](CONTRIBUTING.md).

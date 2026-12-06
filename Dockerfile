@@ -36,6 +36,7 @@ COPY --from=build --chown=65532:65532 /out/keys /keys
 # The deploy files travel with the image: the install copies them out, and
 # update.sh picks up a new compose.yml from each :stable image it pulls.
 COPY deploy/compose.yml deploy/update.sh deploy/.env.example /deploy/
+COPY LICENSE NOTICE /usr/share/doc/cougarchat/
 ENV COUGARCHAT_DATA_DIR=/data \
     COUGARCHAT_ADDR=:8080 \
     COUGARCHAT_SECRET_KEY_FILE=/keys/cougarchat_secret
