@@ -46,7 +46,7 @@ Why HTTPS? Browsers only allow some features, like installing a site as an app o
 
 ```
  phones/laptops on your Wi-Fi ──HTTPS──▶ caddy :443 ─┐   (optional; without it,
-   https://chat.example.com                          │    http://<server-ip>:8080)
+   https://chat.example.com                          │    http://<server-ip>:8090)
                                                      ▼
                              cugachat :8080 ──▶ api.deepinfra.com
                                   │  SQLite, uploads in /data
@@ -76,7 +76,7 @@ docker run --rm -it --pull always --user "$(id -u):$(id -g)" -v "$PWD:/out" ghcr
 
 (On Windows, leave out `--user "$(id -u):$(id -g)"`.)
 
-**For scripts and AI agents:** run the same command without `-it` (or add `--no-questions` after `install`). It then asks nothing: it saves the files with default settings (plain HTTP on port 8080). To set up HTTPS, edit `.env` as described in [Setting up HTTPS](#setting-up-https).
+**For scripts and AI agents:** run the same command without `-it` (or add `--no-questions` after `install`). It then asks nothing: it saves the files with default settings (plain HTTP on port 8090). To set up HTTPS, edit `.env` as described in [Setting up HTTPS](#setting-up-https).
 
 This asks a few questions (timezone, and whether to set up HTTPS now) and saves three files in the folder: `compose.yml`, `update.sh` and your settings in `.env`. Then start CugaChat:
 
@@ -89,7 +89,7 @@ The last line prints a one-time **setup token**.
 
 Then:
 
-1. Open the address the installer showed you (`http://<the computer's IP address>:8080`, or your `https://` name) and paste the setup token to create the admin account.
+1. Open the address the installer showed you (`http://<the computer's IP address>:8090`, or your `https://` name) and paste the setup token to create the admin account.
 2. **Admin → Models:** paste your DeepInfra key and turn on a few models.
 3. **Admin → Web search:** turn it on.
 4. **Admin → Users:** add an account for each person. Each gets a temporary password and picks their own when they first sign in.

@@ -61,7 +61,7 @@ func Run(o Options) error {
 	if err != nil {
 		return err
 	}
-	a := answers{TZ: "UTC", Port: "8080"}
+	a := answers{TZ: "UTC", Port: "8090"}
 	if o.Interactive {
 		if err := ask(o, &a); err != nil {
 			return err
@@ -108,10 +108,9 @@ var tokenVar = map[string]string{
 // apply fills the answers into the .env.example text: an existing line
 // "KEY=..." or "#KEY=..." is replaced, otherwise the setting is appended.
 func (a answers) apply(example string) string {
-	set := [][2]string{{"TZ", a.TZ}}
-	if a.Port != "8080" {
-		set = append(set, [2]string{"CUGACHAT_PORT", a.Port})
-	}
+	// The port is always written, so a later change to compose.yml's default
+	// never moves an existing install.
+	set := [][2]string{{"TZ", a.TZ}, {"CUGACHAT_PORT", a.Port}}
 	if a.HTTPS {
 		set = append(set,
 			[2]string{"COMPOSE_PROFILES", "https"},
@@ -229,7 +228,7 @@ func ask(o Options, a *answers) error {
 	if err != nil {
 		return err
 	}
-	a.Port, err = p.until("Port for the plain HTTP address", "8080", func(s string) (string, error) {
+	a.Port, err = p.until("Port for the plain HTTP address", "8090", func(s string) (string, error) {
 		n, err := strconv.Atoi(s)
 		if err != nil || n < 1 || n > 65535 {
 			return "", fmt.Errorf("enter a number from 1 to 65535")

@@ -54,10 +54,10 @@ func TestDefaultsWithoutTerminal(t *testing.T) {
 		t.Errorf(".env mode %v, want 0600", fi.Mode().Perm())
 	}
 	env := readEnv(t, dst)
-	if env["TZ"] != "UTC" || env["COMPOSE_PROFILES"] != "" {
+	if env["TZ"] != "UTC" || env["CUGACHAT_PORT"] != "8090" || env["COMPOSE_PROFILES"] != "" {
 		t.Errorf("unexpected env: %v", env)
 	}
-	if !strings.Contains(out, "http://<this computer's IP address>:8080") {
+	if !strings.Contains(out, "http://<this computer's IP address>:8090") {
 		t.Errorf("next steps missing HTTP address:\n%s", out)
 	}
 }

@@ -37,7 +37,7 @@ Tailscale can give the server an HTTPS address of its own, so you don't need Duc
 1. In the Tailscale admin console, open **DNS** and turn on **MagicDNS** and **HTTPS Certificates**.
 2. On the server, run:
    ```sh
-   sudo tailscale serve --bg 8080
+   sudo tailscale serve --bg 8090
    ```
 
 CugaChat is now at `https://<server-name>.<your-tailnet>.ts.net`, with a real certificate, from any of your Tailscale devices, at home or away. Phones can add it to their home screen. This works even with `CUGACHAT_BIND=127.0.0.1` in `.env`, because Tailscale connects to the app from the server itself.
