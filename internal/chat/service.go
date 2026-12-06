@@ -393,7 +393,13 @@ func (s *Service) userMessage(m *store.Message, text string, withImages, loadIma
 	if len(images) == 0 {
 		return provider.Message{Role: "user", Content: text}
 	}
-	parts := append([]provider.Part{{Type: "text", Text: text}}, images...)
+	// An image sent without text gets no text part: an empty one would be
+	// sent as {"type":"text"} with no "text", which providers reject.
+	var parts []provider.Part
+	if strings.TrimSpace(text) != "" {
+		parts = append(parts, provider.Part{Type: "text", Text: text})
+	}
+	parts = append(parts, images...)
 	return provider.Message{Role: "user", Content: parts}
 }
 
