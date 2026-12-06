@@ -317,10 +317,13 @@ func ask(o Options, a *answers) error {
 	}
 
 	if a.Provider == "desec" {
-		fmt.Fprintf(o.Out, "\nIf your domain's DNS isn't at deSEC, _acme-challenge.%s is a CNAME to a\n"+
-			"name at deSEC (e.g. _acme-challenge.acme.example.com). Enter that target, or\n"+
-			"leave it empty if the domain itself is hosted at deSEC.\n", a.Host)
-		a.Challenge, err = p.until("CNAME target", "", func(s string) (string, error) {
+		fmt.Fprintf(o.Out, "\nWhere are your domain's DNS records kept?\n"+
+			"  - At deSEC: just press Enter.\n"+
+			"  - Somewhere else (e.g. your domain registrar): you added a CNAME record named\n"+
+			"      _acme-challenge.%s\n"+
+			"    that points to a name at deSEC. Enter that name, the part after \"points to\",\n"+
+			"    e.g. _acme-challenge.acme.example.com\n", a.Host)
+		a.Challenge, err = p.until("Your CNAME points to", "", func(s string) (string, error) {
 			s = strings.TrimSuffix(strings.ToLower(s), ".")
 			if s != "" && !hostRe.MatchString(strings.TrimPrefix(s, "_")) {
 				return "", fmt.Errorf("enter a name like _acme-challenge.acme.example.com")
