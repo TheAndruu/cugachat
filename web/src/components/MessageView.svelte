@@ -2,6 +2,7 @@
   import Icon from './Icon.svelte';
   import Markdown from './Markdown.svelte';
   import type { Message } from '../lib/types';
+  import { app } from '../lib/app.svelte';
   import { splitThink } from '../lib/tree';
   import { copyText, formatBytes } from '../lib/util';
 
@@ -27,6 +28,7 @@
   let draft = $state('');
   let copied = $state(false);
   let showReasoning = $state(false);
+  const modelLabel = (name: string) => app.models.find((m) => m.name === name)?.label ?? name.split('/').pop();
 
   const streaming = $derived(message.status === 'streaming');
   const parts = $derived.by(() => {
@@ -117,6 +119,17 @@
     {#if message.tool_steps.length}
       <div class="mb-2 flex flex-col gap-1.5">
         {#each message.tool_steps as step, i (i)}
+          {#if step.tool === 'summarize'}
+            <div class="flex items-center gap-2 rounded-lg border border-line bg-surface px-3 py-2 text-sm {step.error ? 'text-danger' : 'text-muted'}">
+              <Icon name={step.error ? 'alert' : 'sparkle'} size={15} class="shrink-0" />
+              <span class="min-w-0 flex-1"
+                >{step.error ||
+                  (step.input && step.input !== message.model_name
+                    ? `Summarized earlier messages with ${modelLabel(step.input)} to fit this model's memory`
+                    : "Summarized earlier messages to fit this model's memory")}</span
+              >
+            </div>
+          {:else}
           <details class="rounded-lg border border-line bg-surface text-sm">
             <summary class="flex cursor-pointer list-none items-center gap-2 px-3 py-2 text-muted">
               <Icon name={step.tool === 'web_search' ? 'search' : 'link'} size={15} />
@@ -140,6 +153,7 @@
               {/each}
             </div>
           </details>
+          {/if}
         {/each}
       </div>
     {/if}

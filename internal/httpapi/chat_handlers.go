@@ -156,7 +156,12 @@ func (s *Server) getConversation(w http.ResponseWriter, r *http.Request) {
 	if active == nil {
 		active = []string{}
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"conversation": c, "messages": msgs, "active_generations": active})
+	sums, err := s.Store.ListSummaries(r.Context(), c.ID)
+	if err != nil {
+		s.internalError(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"conversation": c, "messages": msgs, "summaries": sums, "active_generations": active})
 }
 
 func (s *Server) updateConversation(w http.ResponseWriter, r *http.Request) {
@@ -284,6 +289,9 @@ func (s *Server) sendMessage(w http.ResponseWriter, r *http.Request) {
 		AttachmentIDs []string `json:"attachment_ids"`
 		ModelID       int64    `json:"model_id"`
 		WebSearch     bool     `json:"web_search"`
+		// ReasoningEffort: "", "none", "low", "medium" or "high"; nil keeps
+		// the chat's current choice.
+		ReasoningEffort *string `json:"reasoning_effort"`
 	}
 	if !readJSON(w, r, &req) {
 		return
@@ -306,6 +314,10 @@ func (s *Server) sendMessage(w http.ResponseWriter, r *http.Request) {
 	}
 	m, ok := s.usableModel(w, r, req.ModelID)
 	if !ok || s.busy(w, c.ID) {
+		return
+	}
+	effort, ok := s.reasoningEffort(w, r, c, req.ReasoningEffort)
+	if !ok {
 		return
 	}
 	userMsg, asst, err := s.Store.CreateTurn(r.Context(), store.NewTurn{
@@ -331,7 +343,7 @@ func (s *Server) sendMessage(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
-	s.Chat.Start(chat.StartParams{User: u, Conv: c, Assistant: asst, Model: m, WebSearch: req.WebSearch})
+	s.Chat.Start(chat.StartParams{User: u, Conv: c, Assistant: asst, Model: m, WebSearch: req.WebSearch, ReasoningEffort: effort})
 	writeJSON(w, http.StatusCreated, map[string]any{"user_message": userMsg, "assistant_message": asst})
 }
 
@@ -342,8 +354,9 @@ func (s *Server) regenerate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req struct {
-		ModelID   int64 `json:"model_id"`
-		WebSearch *bool `json:"web_search"`
+		ModelID         int64   `json:"model_id"`
+		WebSearch       *bool   `json:"web_search"`
+		ReasoningEffort *string `json:"reasoning_effort"`
 	}
 	if !readJSON(w, r, &req) {
 		return
@@ -361,6 +374,10 @@ func (s *Server) regenerate(w http.ResponseWriter, r *http.Request) {
 	if !ok || s.busy(w, c.ID) {
 		return
 	}
+	effort, ok := s.reasoningEffort(w, r, c, req.ReasoningEffort)
+	if !ok {
+		return
+	}
 	web := old.WebSearch
 	if req.WebSearch != nil {
 		web = *req.WebSearch
@@ -370,7 +387,7 @@ func (s *Server) regenerate(w http.ResponseWriter, r *http.Request) {
 		s.internalError(w, r, err)
 		return
 	}
-	s.Chat.Start(chat.StartParams{User: u, Conv: c, Assistant: asst, Model: m, WebSearch: web})
+	s.Chat.Start(chat.StartParams{User: u, Conv: c, Assistant: asst, Model: m, WebSearch: web, ReasoningEffort: effort})
 	writeJSON(w, http.StatusCreated, map[string]any{"assistant_message": asst})
 }
 
@@ -572,4 +589,27 @@ func (s *Server) export(w http.ResponseWriter, r *http.Request) {
 		"user":          u.Username,
 		"conversations": convs,
 	})
+}
+
+// reasoningEffort validates a requested effort and remembers it on the chat.
+// nil means "keep the chat's current choice".
+func (s *Server) reasoningEffort(w http.ResponseWriter, r *http.Request, c *store.Conversation, req *string) (string, bool) {
+	if req == nil {
+		return c.ReasoningEffort, true
+	}
+	switch *req {
+	case "", "none", "low", "medium", "high":
+	default:
+		writeError(w, http.StatusBadRequest, "reasoning_effort must be none, low, medium, high or empty")
+		return "", false
+	}
+	if *req != c.ReasoningEffort {
+		u := auth.UserFrom(r.Context())
+		if err := s.Store.UpdateConversation(r.Context(), u.ID, c.ID, store.ConversationPatch{ReasoningEffort: req}); err != nil {
+			s.internalError(w, r, err)
+			return "", false
+		}
+		c.ReasoningEffort = *req
+	}
+	return *req, true
 }

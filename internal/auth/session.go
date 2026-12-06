@@ -119,7 +119,9 @@ func (s *Sessions) Resolve(w http.ResponseWriter, r *http.Request) (*store.User,
 
 type ctxKey struct{}
 
-func WithUser(ctx context.Context, u *store.User) context.Context { return context.WithValue(ctx, ctxKey{}, u) }
+func WithUser(ctx context.Context, u *store.User) context.Context {
+	return context.WithValue(ctx, ctxKey{}, u)
+}
 
 func UserFrom(ctx context.Context) *store.User {
 	u, _ := ctx.Value(ctxKey{}).(*store.User)

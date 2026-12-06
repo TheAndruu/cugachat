@@ -2,13 +2,16 @@
   import Icon from './Icon.svelte';
   import { api } from '../lib/api';
   import { app } from '../lib/app.svelte';
-  import type { Attachment } from '../lib/types';
+  import type { Attachment, ReasoningEffort, ReasoningMode } from '../lib/types';
   import { isTouch, prepareImage } from '../lib/util';
 
   let {
     busy,
     webAvailable,
     webOn = $bindable(false),
+    reasoning = '',
+    effort = $bindable(''),
+    onEffort,
     supportsVision,
     disabled = false,
     onSend,
@@ -17,6 +20,9 @@
     busy: boolean;
     webAvailable: boolean;
     webOn: boolean;
+    reasoning?: ReasoningMode;
+    effort?: ReasoningEffort;
+    onEffort?: (e: ReasoningEffort) => void;
     supportsVision: boolean;
     disabled?: boolean;
     onSend: (content: string, attachments: Attachment[]) => Promise<boolean>;
@@ -40,6 +46,11 @@
   const uploading = $derived(pending.some((p) => p.uploading));
   const canSend = $derived(!busy && !disabled && !uploading && (text.trim() !== '' || pending.some((p) => p.att)));
   const hasImage = $derived(pending.some((p) => p.att?.kind === 'image'));
+  // Unset, or "Off" on a model that can't stop reasoning, means the model's
+  // lowest setting; the server applies the same rule.
+  const lowest = $derived<ReasoningEffort>(reasoning === 'toggle' ? 'none' : 'low');
+  const shownEffort = $derived<ReasoningEffort>(effort === '' || (effort === 'none' && reasoning !== 'toggle') ? lowest : effort);
+  const effortLabels: Record<ReasoningEffort, string> = { '': '', none: 'Off', low: 'Low', medium: 'Medium', high: 'High' };
 
   function autosize() {
     if (!textarea) return;
@@ -182,6 +193,32 @@
           <Icon name="globe" size={17} />
           <span>Search</span>
         </button>
+      {/if}
+      {#if reasoning}
+        <label
+          class="relative flex h-9 items-center gap-1.5 rounded-full px-3 text-sm transition-colors {shownEffort !== lowest
+            ? 'bg-accent-soft text-accent'
+            : 'text-muted hover:bg-surface-2'}"
+          title="How much the model thinks before answering"
+        >
+          <Icon name="brain" size={17} />
+          <span>Think: {effortLabels[shownEffort]}</span>
+          <select
+            class="absolute inset-0 cursor-pointer opacity-0"
+            aria-label="Reasoning effort"
+            value={shownEffort}
+            onchange={(e) => {
+              effort = e.currentTarget.value as ReasoningEffort;
+              onEffort?.(effort);
+            }}
+            {disabled}
+          >
+            {#if reasoning === 'toggle'}<option value="none">Off</option>{/if}
+            <option value="low">Low</option>
+            <option value="medium">Medium</option>
+            <option value="high">High</option>
+          </select>
+        </label>
       {/if}
       <div class="flex-1"></div>
       {#if busy}

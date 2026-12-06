@@ -69,6 +69,10 @@ func (f *fakeProvider) ChatStream(ctx context.Context, key string, req provider.
 		<-ctx.Done()
 		return nil, ctx.Err()
 	}
+	if s, _ := last.Content.(string); strings.HasPrefix(s, "[Note from the chat app") {
+		return &provider.Result{Content: "SUMMARY: the user's favorite bird is the pelican",
+			Usage: &provider.Usage{PromptTokens: 50, CompletionTokens: 10}}, nil
+	}
 	if req.MaxTokens > 0 { // title request
 		return &provider.Result{Content: "Pelican Facts"}, nil
 	}
@@ -473,5 +477,253 @@ func TestMultipleProviders(t *testing.T) {
 	}
 	if got := userModels(); len(got) != 1 || got[0] != "test/zdr-model" {
 		t.Fatalf("after removing key: %v", got)
+	}
+}
+
+func TestReasoningEffort(t *testing.T) {
+	h := newHarness(t)
+	admin, modelID := h.setupAdmin()
+	path := fmt.Sprintf("/api/admin/models/%d", modelID)
+	if code := h.do(admin, "PATCH", path, map[string]string{"reasoning": "lots"}, nil); code != 400 {
+		t.Fatalf("invalid reasoning mode accepted: %d", code)
+	}
+	if code := h.do(admin, "PATCH", path, map[string]string{"reasoning": "toggle"}, nil); code != 200 {
+		t.Fatalf("set reasoning mode: %d", code)
+	}
+	var models []userModel
+	h.do(admin, "GET", "/api/models", nil, &models)
+	if len(models) != 1 || models[0].Reasoning != "toggle" {
+		t.Fatalf("user model list: %+v", models)
+	}
+
+	// lastEffort is what the most recent chat (not title) request sent.
+	lastEffort := func() string {
+		h.fake.mu.Lock()
+		defer h.fake.mu.Unlock()
+		for i := len(h.fake.requests) - 1; i >= 0; i-- {
+			if r := h.fake.requests[i]; r.MaxTokens == 0 {
+				return r.ReasoningEffort
+			}
+		}
+		t.Fatal("no chat request")
+		return ""
+	}
+	send := func(convID string, body map[string]any) int {
+		body["content"], body["model_id"] = "hi", modelID
+		var sent sendResp
+		code := h.do(admin, "POST", "/api/conversations/"+convID+"/messages", body, &sent)
+		if code == 201 {
+			h.stream(admin, sent.AssistantMessage.ID, "")
+		}
+		return code
+	}
+
+	// With nothing picked, the lowest setting is used: off here.
+	if code := send(h.newChat(admin), map[string]any{}); code != 201 || lastEffort() != "none" {
+		t.Fatalf("default effort: %d, sent %q", code, lastEffort())
+	}
+
+	convID := h.newChat(admin)
+	if code := send(convID, map[string]any{"reasoning_effort": "max"}); code != 400 {
+		t.Fatalf("invalid effort accepted: %d", code)
+	}
+	if code := send(convID, map[string]any{"reasoning_effort": "none"}); code != 201 || lastEffort() != "none" {
+		t.Fatalf("effort none: %d, sent %q", code, lastEffort())
+	}
+	// Omitting it keeps the chat's choice, which is saved on the conversation.
+	if send(convID, map[string]any{}); lastEffort() != "none" {
+		t.Fatalf("chat choice not kept: sent %q", lastEffort())
+	}
+	var detail struct {
+		Conversation store.Conversation `json:"conversation"`
+	}
+	h.do(admin, "GET", "/api/conversations/"+convID, nil, &detail)
+	if detail.Conversation.ReasoningEffort != "none" {
+		t.Fatalf("saved effort = %q", detail.Conversation.ReasoningEffort)
+	}
+
+	// A model that can't turn reasoning off gets its lowest setting instead.
+	h.do(admin, "PATCH", path, map[string]string{"reasoning": "effort"}, nil)
+	if send(convID, map[string]any{"reasoning_effort": "none"}); lastEffort() != "low" {
+		t.Fatalf("effort-only model was sent %q", lastEffort())
+	}
+	if send(convID, map[string]any{"reasoning_effort": "high"}); lastEffort() != "high" {
+		t.Fatalf("effort high: sent %q", lastEffort())
+	}
+	// A model without reasoning control never gets the parameter.
+	h.do(admin, "PATCH", path, map[string]string{"reasoning": ""}, nil)
+	if send(convID, map[string]any{"reasoning_effort": "high"}); lastEffort() != "" {
+		t.Fatalf("non-reasoning model was sent %q", lastEffort())
+	}
+}
+
+func TestLongChatIsSummarized(t *testing.T) {
+	h := newHarness(t)
+	// A tiny context window (budget 300 tokens) so a few turns overflow it.
+	h.fake.models = []store.SyncedModel{{Name: "test/zdr-model", ZDR: true, ContextLength: 400}, {Name: "partner/model"}}
+	admin, modelID := h.setupAdmin()
+	convID := h.newChat(admin)
+
+	isSummary := func(r provider.ChatRequest) bool {
+		s, _ := r.Messages[len(r.Messages)-1].Content.(string)
+		return strings.HasPrefix(s, "[Note from the chat app")
+	}
+	countSummaries := func() int {
+		h.fake.mu.Lock()
+		defer h.fake.mu.Unlock()
+		n := 0
+		for _, r := range h.fake.requests {
+			if isSummary(r) {
+				n++
+			}
+		}
+		return n
+	}
+	lastChat := func() provider.ChatRequest {
+		h.fake.mu.Lock()
+		defer h.fake.mu.Unlock()
+		for i := len(h.fake.requests) - 1; i >= 0; i-- {
+			if r := h.fake.requests[i]; r.MaxTokens == 0 {
+				return r
+			}
+		}
+		t.Fatal("no chat request")
+		return provider.ChatRequest{}
+	}
+
+	var parent *string
+	var last sendResp
+	for i := 0; i < 8 && countSummaries() == 0; i++ {
+		text := fmt.Sprintf("message %d: ", i) + strings.Repeat("pelicans are great birds ", 9)
+		if code := h.do(admin, "POST", "/api/conversations/"+convID+"/messages",
+			map[string]any{"content": text, "parent_id": parent, "model_id": modelID}, &last); code != 201 {
+			t.Fatalf("send %d: %d", i, code)
+		}
+		h.stream(admin, last.AssistantMessage.ID, "")
+		parent = &last.AssistantMessage.ID
+	}
+	if countSummaries() != 1 {
+		t.Fatalf("no summary was made")
+	}
+	// The reply that needed it was sent the summary, not the oldest messages.
+	req := lastChat()
+	sys, _ := req.Messages[0].Content.(string)
+	if !strings.Contains(sys, "favorite bird is the pelican") {
+		t.Fatalf("summary not sent: %q", sys)
+	}
+	for _, m := range req.Messages[1:] {
+		if s, _ := m.Content.(string); strings.HasPrefix(s, "message 0:") {
+			t.Fatal("the oldest message was still sent")
+		}
+	}
+
+	var detail struct {
+		Messages  []store.Message `json:"messages"`
+		Summaries []store.Summary `json:"summaries"`
+	}
+	h.do(admin, "GET", "/api/conversations/"+convID, nil, &detail)
+	if len(detail.Summaries) != 1 || !strings.Contains(detail.Summaries[0].Content, "pelican") {
+		t.Fatalf("summaries: %+v", detail.Summaries)
+	}
+	var reply store.Message
+	for _, m := range detail.Messages {
+		if m.ID == last.AssistantMessage.ID {
+			reply = m
+		}
+	}
+	if len(reply.ToolSteps) != 1 || reply.ToolSteps[0].Tool != "summarize" || reply.ToolSteps[0].Error != "" {
+		t.Fatalf("summarize step not saved: %+v", reply.ToolSteps)
+	}
+
+	// Regenerating reuses the saved summary instead of making another.
+	var regen sendResp
+	if code := h.do(admin, "POST", "/api/conversations/"+convID+"/messages/"+last.AssistantMessage.ID+"/regenerate",
+		map[string]any{"model_id": modelID}, &regen); code != 201 {
+		t.Fatalf("regenerate: %d", code)
+	}
+	h.stream(admin, regen.AssistantMessage.ID, "")
+	if n := countSummaries(); n != 1 {
+		t.Fatalf("regenerate made another summary (%d)", n)
+	}
+	if sys, _ := lastChat().Messages[0].Content.(string); !strings.Contains(sys, "favorite bird is the pelican") {
+		t.Fatal("regenerated reply wasn't sent the summary")
+	}
+}
+
+func TestSummaryAfterSwitchUsesPreviousModel(t *testing.T) {
+	h := newHarness(t)
+	admin, bigID := h.setupAdmin() // test/zdr-model: default 32k window
+	// A second, tiny-window model (budget 300 tokens) from the other provider.
+	h.other.models = []store.SyncedModel{{Name: "other/small-model", ZDR: true, ContextLength: 400}}
+	h.do(admin, "PUT", "/api/admin/providers/other", map[string]string{"api_key": "test-key-1234"}, nil)
+	h.do(admin, "POST", "/api/admin/models/sync", nil, nil)
+	var models []store.Model
+	h.do(admin, "GET", "/api/admin/models", nil, &models)
+	var smallID int64
+	for _, m := range models {
+		if m.Name == "other/small-model" {
+			smallID = m.ID
+		}
+	}
+	if code := h.do(admin, "PATCH", fmt.Sprintf("/api/admin/models/%d", smallID), map[string]bool{"enabled": true}, nil); code != 200 {
+		t.Fatalf("enable small model: %d", code)
+	}
+
+	convID := h.newChat(admin)
+	var parent *string
+	send := func(text string, model int64) sendResp {
+		var r sendResp
+		if code := h.do(admin, "POST", "/api/conversations/"+convID+"/messages",
+			map[string]any{"content": text, "parent_id": parent, "model_id": model}, &r); code != 201 {
+			t.Fatalf("send: %d", code)
+		}
+		h.stream(admin, r.AssistantMessage.ID, "")
+		parent = &r.AssistantMessage.ID
+		return r
+	}
+	for i := 0; i < 5; i++ { // fits the big model easily, too much for the small one
+		send(fmt.Sprintf("message %d: ", i)+strings.Repeat("pelicans are great birds ", 9), bigID)
+	}
+	last := send("now on the small model", smallID)
+
+	h.fake.mu.Lock()
+	var summaryModel string
+	var summaryReq provider.ChatRequest
+	for _, r := range h.fake.requests {
+		if s, _ := r.Messages[len(r.Messages)-1].Content.(string); strings.HasPrefix(s, "[Note from the chat app") {
+			summaryModel, summaryReq = r.Model, r
+		}
+	}
+	h.fake.mu.Unlock()
+	if summaryModel != "test/zdr-model" {
+		t.Fatalf("summary written by %q, want the previous (big) model", summaryModel)
+	}
+	// Cache-friendly: it starts like a normal chat request (system prompt, then the conversation).
+	if sys, _ := summaryReq.Messages[0].Content.(string); !strings.HasPrefix(sys, "You are a helpful assistant") {
+		t.Fatalf("summary request doesn't start with the chat's system prompt: %q", sys)
+	}
+	if first, _ := summaryReq.Messages[1].Content.(string); !strings.HasPrefix(first, "message 0:") {
+		t.Fatalf("summary request doesn't start with the conversation: %q", first)
+	}
+
+	h.other.mu.Lock()
+	reply := h.other.requests[len(h.other.requests)-1]
+	h.other.mu.Unlock()
+	if sys, _ := reply.Messages[0].Content.(string); reply.Model != "other/small-model" || !strings.Contains(sys, "favorite bird is the pelican") {
+		t.Fatalf("small model reply: model %q, system %q", reply.Model, sys)
+	}
+
+	var detail struct {
+		Messages  []store.Message `json:"messages"`
+		Summaries []store.Summary `json:"summaries"`
+	}
+	h.do(admin, "GET", "/api/conversations/"+convID, nil, &detail)
+	if len(detail.Summaries) != 1 || detail.Summaries[0].ModelName != "test/zdr-model" {
+		t.Fatalf("summaries: %+v", detail.Summaries)
+	}
+	for _, m := range detail.Messages {
+		if m.ID == last.AssistantMessage.ID && (len(m.ToolSteps) != 1 || m.ToolSteps[0].Input != "test/zdr-model") {
+			t.Fatalf("step: %+v", m.ToolSteps)
+		}
 	}
 }

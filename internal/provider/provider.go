@@ -63,6 +63,9 @@ type ChatRequest struct {
 	Messages  []Message
 	Tools     []Tool
 	MaxTokens int
+	// ReasoningEffort is sent as reasoning_effort when set: "none", "low",
+	// "medium" or "high". Empty leaves it to the model's default.
+	ReasoningEffort string
 }
 
 type Usage struct {
@@ -172,6 +175,8 @@ type wireRequest struct {
 	Stream        bool           `json:"stream"`
 	StreamOptions map[string]any `json:"stream_options,omitempty"`
 	MaxTokens     int            `json:"max_tokens,omitempty"`
+	// ReasoningEffort is DeepInfra's (and OpenAI's) reasoning_effort.
+	ReasoningEffort string `json:"reasoning_effort,omitempty"`
 }
 
 type wireChunk struct {
@@ -200,12 +205,13 @@ type wireChunk struct {
 
 func (c *OpenAICompat) ChatStream(ctx context.Context, apiKey string, req ChatRequest, onDelta func(Delta)) (*Result, error) {
 	body, err := json.Marshal(wireRequest{
-		Model:         req.Model,
-		Messages:      req.Messages,
-		Tools:         req.Tools,
-		Stream:        true,
-		StreamOptions: map[string]any{"include_usage": true},
-		MaxTokens:     req.MaxTokens,
+		Model:           req.Model,
+		Messages:        req.Messages,
+		Tools:           req.Tools,
+		Stream:          true,
+		StreamOptions:   map[string]any{"include_usage": true},
+		MaxTokens:       req.MaxTokens,
+		ReasoningEffort: req.ReasoningEffort,
 	})
 	if err != nil {
 		return nil, err

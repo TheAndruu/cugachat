@@ -3,11 +3,14 @@
   import Composer from '../components/Composer.svelte';
   import Icon from '../components/Icon.svelte';
   import MessageView from '../components/MessageView.svelte';
+  import Markdown from '../components/Markdown.svelte';
+  import ModelPicker from '../components/ModelPicker.svelte';
+  import Sheet from '../components/Sheet.svelte';
   import { api, ApiError } from '../lib/api';
   import { app } from '../lib/app.svelte';
   import { link, router } from '../lib/router.svelte';
   import { deepestLeaf, defaultLeaf, pathTo, siblings } from '../lib/tree';
-  import type { Attachment, Conversation, Message, ToolStep } from '../lib/types';
+  import type { Attachment, Conversation, Message, ReasoningEffort, Summary, ToolStep } from '../lib/types';
 
   let { id }: { id?: string } = $props();
 
@@ -18,10 +21,26 @@
   let notFound = $state(false);
   let modelId = $state<number | null>(app.pickModel());
   let webOn = $state(app.user?.settings.web_search ?? false);
+  // New chats start with the last effort picked; existing chats keep their own.
+  const lastEffort = () => (localStorage.getItem('reasoningEffort') || '') as ReasoningEffort;
+  let effort = $state<ReasoningEffort>(lastEffort());
   let scroller: HTMLDivElement | undefined = $state();
   let stick = true;
 
   const path = $derived(pathTo(messages, leafId));
+  // The summary the model currently gets in place of older messages on this
+  // branch: the furthest-reaching one whose last message is on the path.
+  let summaries = $state<Summary[]>([]);
+  let summaryOpen = $state(false);
+  const activeSummary = $derived.by(() => {
+    let best: Summary | null = null;
+    let bestAt = -1;
+    for (const s of summaries) {
+      const at = path.findIndex((m) => m.id === s.through_message_id);
+      if (at >= bestAt && at >= 0) [best, bestAt] = [s, at];
+    }
+    return best;
+  });
   const busy = $derived(messages.some((m) => m.status === 'streaming'));
   const model = $derived(app.models.find((m) => m.id === modelId));
   const webAvailable = $derived(!!app.config?.web_search_enabled);
@@ -76,6 +95,13 @@
       const i = messages.findIndex((m) => m.id === genId);
       if (i >= 0 && final?.id) messages[i] = { ...messages[i], ...final, attachments: messages[i].attachments };
       else if (i >= 0) messages[i].status = 'done';
+      if (conv && msgById(genId)?.tool_steps?.some((s) => s.tool === 'summarize' && !s.error)) {
+        const cid = conv.id;
+        api
+          .get<{ summaries: Summary[] }>(`/api/conversations/${cid}`)
+          .then((d) => conv?.id === cid && (summaries = d.summaries))
+          .catch(() => {});
+      }
       app.refreshConversations().catch(() => {});
       // Titles can land just after the reply on slow title models.
       if (conv && !conv.title) setTimeout(() => app.refreshConversations().catch(() => {}), 4000);
@@ -123,20 +149,24 @@
     if (!target) {
       conv = null;
       messages = [];
+      summaries = [];
       leafId = '';
       modelId = app.pickModel();
+      effort = lastEffort();
       return;
     }
     loading = true;
     try {
-      const d = await api.get<{ conversation: Conversation; messages: Message[]; active_generations: string[] }>(
+      const d = await api.get<{ conversation: Conversation; messages: Message[]; summaries: Summary[]; active_generations: string[] }>(
         `/api/conversations/${target}`,
       );
       if (id !== target) return; // navigated away meanwhile
       conv = d.conversation;
       messages = d.messages;
+      summaries = d.summaries ?? [];
       leafId = d.conversation.current_leaf_id || defaultLeaf(d.messages);
       modelId = app.pickModel(d.conversation.model_id);
+      effort = d.conversation.reasoning_effort;
       for (const g of d.active_generations) {
         const m = msgById(g);
         if (m) {
@@ -203,7 +233,9 @@
         attachment_ids: attachments.map((a) => a.id),
         model_id: modelId,
         web_search: webOn && webAvailable,
+        reasoning_effort: effort,
       });
+      if (conv) conv.reasoning_effort = effort;
       messages.push(r.user_message, r.assistant_message);
       leafId = r.assistant_message.id;
       scrollToBottom(true);
@@ -221,7 +253,9 @@
       const r = await api.post<{ assistant_message: Message }>(`/api/conversations/${conv.id}/messages/${m.id}/regenerate`, {
         model_id: modelId,
         web_search: webOn && webAvailable,
+        reasoning_effort: effort,
       });
+      conv.reasoning_effort = effort;
       messages.push(r.assistant_message);
       leafId = r.assistant_message.id;
       scrollToBottom(true);
@@ -250,18 +284,7 @@
     <button class="icon-btn md:hidden" onclick={() => (app.sidebarOpen = true)} aria-label="Open menu"><Icon name="menu" /></button>
     <div class="flex min-w-0 flex-1 justify-center md:justify-start">
       {#if app.models.length}
-        <label class="relative flex min-w-0 items-center">
-          <span class="sr-only">Model</span>
-          <select
-            class="max-w-[60vw] cursor-pointer appearance-none truncate rounded-lg bg-transparent py-2 pl-3 pr-8 text-[15px] font-medium hover:bg-surface-2 md:max-w-md"
-            bind:value={modelId}
-          >
-            {#each app.models as m (m.id)}
-              <option value={m.id}>{m.label}</option>
-            {/each}
-          </select>
-          <Icon name="chevron-down" size={16} class="pointer-events-none absolute right-2.5 text-muted" />
-        </label>
+        <div class="flex min-w-0 max-w-[70vw] md:max-w-md"><ModelPicker models={app.models} bind:value={modelId} /></div>
       {/if}
     </div>
     <a href="/" use:link class="icon-btn md:hidden" aria-label="New chat"><Icon name="plus" /></a>
@@ -310,6 +333,19 @@
             onEdit={(text) => send(text, [], m.parent_id)}
             onRegenerate={() => regenerate(m)}
           />
+          {#if activeSummary && m.id === activeSummary.through_message_id && m.id !== path[path.length - 1]?.id}
+            <button
+              class="flex items-center gap-3 text-xs text-muted hover:text-text"
+              onclick={() => (summaryOpen = true)}
+              title="The model gets a summary of everything above this line instead of the messages themselves"
+            >
+              <span class="h-px flex-1 bg-line"></span>
+              <span class="flex shrink-0 items-center gap-1.5 whitespace-nowrap"
+                ><Icon name="sparkle" size={13} /> Earlier messages summarized · <span class="underline">Show summary</span></span
+              >
+              <span class="h-px flex-1 bg-line"></span>
+            </button>
+          {/if}
         {/each}
       </div>
     {/if}
@@ -320,6 +356,9 @@
       {busy}
       {webAvailable}
       bind:webOn
+      reasoning={model?.reasoning ?? ''}
+      bind:effort
+      onEffort={(e) => localStorage.setItem('reasoningEffort', e)}
       supportsVision={!!model?.supports_vision}
       disabled={app.models.length === 0 || !!conv?.deleted_at}
       onSend={(c, a) => send(c, a)}
@@ -327,3 +366,12 @@
     />
   {/if}
 </div>
+
+<Sheet bind:open={summaryOpen} title="What the model remembers">
+  {#if activeSummary}
+    <p class="mb-3 text-sm text-muted">
+      This chat got too long for the model, so the messages above the line are sent as this summary instead.
+    </p>
+    <div class="rounded-lg bg-surface-2 p-3 text-sm"><Markdown text={activeSummary.content} streaming={false} /></div>
+  {/if}
+</Sheet>

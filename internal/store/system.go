@@ -111,9 +111,46 @@ type Model struct {
 	Discount                float64 `json:"discount"`
 	CachedInputCentsPerMTok float64 `json:"cached_input_cents_per_mtok"`
 	// ProviderConfigured is true when the model's provider has an API key.
-	ProviderConfigured bool   `json:"provider_configured"`
-	Flag               string `json:"flag"`
-	SyncedAt           int64  `json:"synced_at"`
+	ProviderConfigured bool `json:"provider_configured"`
+	// Reasoning says how reasoning can be controlled: ReasoningNone,
+	// ReasoningEffort or ReasoningToggle.
+	Reasoning string `json:"reasoning"`
+	Flag      string `json:"flag"`
+	SyncedAt  int64  `json:"synced_at"`
+}
+
+const (
+	ReasoningNone   = ""       // not a reasoning model, or no control
+	ReasoningEffort = "effort" // low / medium / high; can't be turned off
+	ReasoningToggle = "toggle" // off / low / medium / high
+)
+
+// ValidReasoning reports whether v is a reasoning control mode.
+func ValidReasoning(v string) bool {
+	return v == ReasoningNone || v == ReasoningEffort || v == ReasoningToggle
+}
+
+// EffortFor maps a requested reasoning effort ("", "none", "low", "medium",
+// "high") to what should be sent for this model. Anything unset or not
+// supported becomes the model's lowest setting ("none" where reasoning can be
+// turned off, else "low"), so the default never depends on the model.
+// Models without reasoning control get "" (send nothing).
+func (m *Model) EffortFor(requested string) string {
+	switch m.Reasoning {
+	case ReasoningToggle:
+		switch requested {
+		case "none", "low", "medium", "high":
+			return requested
+		}
+		return "none"
+	case ReasoningEffort:
+		switch requested {
+		case "low", "medium", "high":
+			return requested
+		}
+		return "low"
+	}
+	return ""
 }
 
 // Label is what users see.
@@ -134,13 +171,13 @@ func (m *Model) Usable(zdrOnly bool) bool {
 
 const modelCols = `id, provider, name, display_name, description, enabled, zdr, available, deprecated, replaced_by,
 	supports_tools, supports_vision, context_length, input_cents_per_mtok, output_cents_per_mtok, discount, cached_input_cents_per_mtok,
-	EXISTS (SELECT 1 FROM providers p WHERE p.id = models.provider AND length(p.api_key_enc) > 0), flag, synced_at`
+	EXISTS (SELECT 1 FROM providers p WHERE p.id = models.provider AND length(p.api_key_enc) > 0), COALESCE(reasoning, ''), flag, synced_at`
 
 func scanModel(row interface{ Scan(...any) error }) (*Model, error) {
 	var m Model
 	err := row.Scan(&m.ID, &m.Provider, &m.Name, &m.DisplayName, &m.Description, &m.Enabled, &m.ZDR, &m.Available,
 		&m.Deprecated, &m.ReplacedBy, &m.SupportsTools, &m.SupportsVision, &m.ContextLength, &m.InputCentsPerMTok, &m.OutputCentsPerMTok,
-		&m.Discount, &m.CachedInputCentsPerMTok, &m.ProviderConfigured, &m.Flag, &m.SyncedAt)
+		&m.Discount, &m.CachedInputCentsPerMTok, &m.ProviderConfigured, &m.Reasoning, &m.Flag, &m.SyncedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
 	}
@@ -184,6 +221,7 @@ type SyncedModel struct {
 	// above; CachedInputCentsPerMTok is 0 when the provider doesn't say.
 	Discount                float64
 	CachedInputCentsPerMTok float64
+	Reasoning               string // see Model.Reasoning
 }
 
 type SyncResult struct {
@@ -210,15 +248,15 @@ func (s *Store) SyncModels(ctx context.Context, provider string, list []SyncedMo
 			// Capability flags come from provider tags for new models only;
 			// afterwards they're the admin's to adjust.
 			_, err := tx.ExecContext(ctx, `INSERT INTO models (provider, name, description, zdr, available, deprecated, replaced_by,
-					supports_vision, supports_tools, context_length, input_cents_per_mtok, output_cents_per_mtok, discount, cached_input_cents_per_mtok, synced_at)
-				VALUES (?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+					supports_vision, supports_tools, context_length, input_cents_per_mtok, output_cents_per_mtok, discount, cached_input_cents_per_mtok, reasoning, synced_at)
+				VALUES (?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 				ON CONFLICT(provider, name) DO UPDATE SET description = excluded.description, zdr = excluded.zdr, available = 1,
 					deprecated = excluded.deprecated, replaced_by = excluded.replaced_by, context_length = excluded.context_length,
 					input_cents_per_mtok = excluded.input_cents_per_mtok, output_cents_per_mtok = excluded.output_cents_per_mtok,
 					discount = excluded.discount, cached_input_cents_per_mtok = excluded.cached_input_cents_per_mtok,
-					synced_at = excluded.synced_at`,
+					reasoning = COALESCE(models.reasoning, excluded.reasoning), synced_at = excluded.synced_at`,
 				provider, m.Name, m.Description, boolInt(m.ZDR), boolInt(m.Deprecated), m.ReplacedBy, boolInt(m.SupportsVision),
-				boolInt(m.SupportsTools), m.ContextLength, m.InputCentsPerMTok, m.OutputCentsPerMTok, m.Discount, m.CachedInputCentsPerMTok, t)
+				boolInt(m.SupportsTools), m.ContextLength, m.InputCentsPerMTok, m.OutputCentsPerMTok, m.Discount, m.CachedInputCentsPerMTok, m.Reasoning, t)
 			if err != nil {
 				return err
 			}
@@ -271,6 +309,7 @@ type ModelPatch struct {
 	DisplayName    *string
 	SupportsTools  *bool
 	SupportsVision *bool
+	Reasoning      *string
 }
 
 func (s *Store) UpdateModel(ctx context.Context, id int64, p ModelPatch) error {
@@ -289,6 +328,9 @@ func (s *Store) UpdateModel(ctx context.Context, id int64, p ModelPatch) error {
 	}
 	if p.SupportsVision != nil {
 		sets, args = append(sets, "supports_vision = ?"), append(args, boolInt(*p.SupportsVision))
+	}
+	if p.Reasoning != nil {
+		sets, args = append(sets, "reasoning = ?"), append(args, *p.Reasoning)
 	}
 	if len(sets) == 0 {
 		return nil

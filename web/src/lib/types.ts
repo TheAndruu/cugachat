@@ -1,5 +1,5 @@
 export interface UserSettings {
-  theme: 'system' | 'light' | 'dark';
+  theme: "system" | "light" | "dark";
   default_model_id: number;
   system_prompt: string;
   web_search: boolean;
@@ -9,7 +9,7 @@ export interface User {
   id: number;
   username: string;
   display_name: string;
-  role: 'admin' | 'user';
+  role: "admin" | "user";
   must_change_password: boolean;
   disabled: boolean;
   settings: UserSettings;
@@ -24,6 +24,27 @@ export interface UserModel {
   supports_vision: boolean;
   supports_tools: boolean;
   context_length: number;
+  /** Per 1M tokens in cents, as charged now (after any discount). */
+  input_cents_per_mtok: number;
+  output_cents_per_mtok: number;
+  cached_input_cents_per_mtok: number;
+  discount: number;
+  reasoning: ReasoningMode;
+  description: string;
+}
+
+/** '' = no control, 'effort' = low/medium/high, 'toggle' = also off. */
+export type ReasoningMode = "" | "effort" | "toggle";
+/** '' = not picked yet: the model's lowest setting (off, or low). */
+export type ReasoningEffort = "" | "none" | "low" | "medium" | "high";
+
+/** Older messages condensed for the model, up to and including through_message_id. */
+export interface Summary {
+  id: number;
+  through_message_id: string;
+  content: string;
+  model_name: string;
+  created_at: number;
 }
 
 export interface Folder {
@@ -40,6 +61,7 @@ export interface Conversation {
   system_prompt: string;
   current_leaf_id: string;
   pinned: boolean;
+  reasoning_effort: ReasoningEffort;
   created_at: number;
   updated_at: number;
   deleted_at?: number | null;
@@ -51,7 +73,7 @@ export interface Source {
 }
 
 export interface ToolStep {
-  tool: 'web_search' | 'fetch_url' | string;
+  tool: "web_search" | "fetch_url" | "summarize" | string;
   input: string;
   sources?: Source[];
   error?: string;
@@ -59,20 +81,21 @@ export interface ToolStep {
 
 export interface Attachment {
   id: string;
-  kind: 'image' | 'file';
+  kind: "image" | "file";
   filename: string;
   mime: string;
   size: number;
   created_at: number;
 }
 
-export type MessageStatus = 'streaming' | 'done' | 'stopped' | 'error' | 'interrupted';
+export type MessageStatus =
+  "streaming" | "done" | "stopped" | "error" | "interrupted";
 
 export interface Message {
   id: string;
   conversation_id: string;
   parent_id: string | null;
-  role: 'user' | 'assistant';
+  role: "user" | "assistant";
   content: string;
   reasoning?: string;
   tool_steps: ToolStep[];
@@ -121,6 +144,7 @@ export interface AdminModel {
   discount: number;
   cached_input_cents_per_mtok: number;
   provider_configured: boolean;
+  reasoning: ReasoningMode;
   flag: string;
   synced_at: number;
 }

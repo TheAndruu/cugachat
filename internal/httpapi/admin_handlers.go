@@ -339,8 +339,13 @@ func (s *Server) adminUpdateModel(w http.ResponseWriter, r *http.Request) {
 		DisplayName    *string `json:"display_name"`
 		SupportsTools  *bool   `json:"supports_tools"`
 		SupportsVision *bool   `json:"supports_vision"`
+		Reasoning      *string `json:"reasoning"`
 	}
 	if !readJSON(w, r, &req) {
+		return
+	}
+	if req.Reasoning != nil && !store.ValidReasoning(*req.Reasoning) {
+		writeError(w, http.StatusBadRequest, "reasoning must be \"\", \"effort\" or \"toggle\"")
 		return
 	}
 	m, err := s.Store.GetModel(r.Context(), id)
@@ -371,7 +376,7 @@ func (s *Server) adminUpdateModel(w http.ResponseWriter, r *http.Request) {
 		req.DisplayName = &d
 	}
 	if err := s.Store.UpdateModel(r.Context(), id, store.ModelPatch{Enabled: req.Enabled, DisplayName: req.DisplayName,
-		SupportsTools: req.SupportsTools, SupportsVision: req.SupportsVision}); err != nil {
+		SupportsTools: req.SupportsTools, SupportsVision: req.SupportsVision, Reasoning: req.Reasoning}); err != nil {
 		s.storeError(w, r, err)
 		return
 	}

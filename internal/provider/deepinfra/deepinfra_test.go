@@ -68,3 +68,21 @@ func TestListModelsFiltersAndFlags(t *testing.T) {
 }
 
 func near(a, b float64) bool { return math.Abs(a-b) < 1e-9 }
+
+func TestReasoningMode(t *testing.T) {
+	cases := []struct {
+		tags []string
+		want string
+	}{
+		{[]string{"tools", "non-reasoning"}, ""},                                // e.g. Llama 3.3
+		{[]string{"tools", "reasoning"}, "effort"},                              // gpt-oss: "none" doesn't stop it
+		{[]string{"reasoning", "can-disable-reasoning"}, "toggle"},              // DeepSeek V4, Gemma 4
+		{[]string{"reasoning", "non-reasoning", "structured-output"}, "toggle"}, // hybrid Qwen3
+		{nil, ""},
+	}
+	for _, c := range cases {
+		if got := reasoningMode(c.tags); got != c.want {
+			t.Errorf("reasoningMode(%v) = %q, want %q", c.tags, got, c.want)
+		}
+	}
+}

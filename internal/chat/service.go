@@ -72,6 +72,10 @@ type StartParams struct {
 	Assistant *store.Message // the streaming placeholder
 	Model     *store.Model
 	WebSearch bool
+	// ReasoningEffort is what the user picked: "", "none", "low", "medium"
+	// or "high". It's mapped to what the model supports before sending;
+	// "" means the model's lowest setting.
+	ReasoningEffort string
 }
 
 // Start launches a generation in the background.
@@ -183,7 +187,32 @@ func (s *Service) generate(ctx context.Context, g *Generation, p StartParams, ts
 		}
 	}
 
-	msgs := s.buildMessages(p, sys, history, extraSystem, fetched, useTools)
+	items := s.historyItems(p, history, fetched)
+	sums, err := s.Store.ListSummaries(ctx, p.Conv.ID)
+	if err != nil {
+		s.Log.Warn("load summaries", "conversation", p.Conv.ID, "err", err)
+	}
+	// Summaries are written by the model behind the latest reply (see summarizer).
+	prevModel, prevTools := "", false
+	for i := len(history) - 1; i >= 0; i-- {
+		if m := history[i]; m.Role == "assistant" && m.ModelName != "" {
+			prevModel, prevTools = m.ModelName, m.WebSearch && sys.WebSearchEnabled
+			break
+		}
+	}
+	msgs, saved, step := fitContext(ctx, s.systemPrompt(p, sys, useTools, extraSystem), items, sums,
+		p.Model.ContextLength, s.summarizer(p, sys, prevModel, prevTools))
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	if saved != nil {
+		if _, err := s.Store.SaveSummary(ctx, p.Conv.ID, saved.ThroughMessageID, saved.Content, saved.ModelName); err != nil {
+			s.Log.Error("save summary", "conversation", p.Conv.ID, "err", err)
+		}
+	}
+	if step != nil {
+		s.addStep(g, ts, *step)
+	}
 	var tools []provider.Tool
 	if useTools {
 		tools = toolDefs(sys.FetchEnabled)
@@ -199,7 +228,8 @@ func (s *Service) generate(ctx context.Context, g *Generation, p StartParams, ts
 			}
 			ts.mu.Unlock()
 		}
-		res, err := prov.ChatStream(ctx, apiKey, provider.ChatRequest{Model: p.Model.Name, Messages: msgs, Tools: tools},
+		res, err := prov.ChatStream(ctx, apiKey, provider.ChatRequest{Model: p.Model.Name, Messages: msgs, Tools: tools,
+			ReasoningEffort: p.Model.EffortFor(p.ReasoningEffort)},
 			func(d provider.Delta) {
 				ts.mu.Lock()
 				ts.content.WriteString(d.Content)
@@ -302,11 +332,11 @@ func (s *Service) systemPrompt(p StartParams, sys store.SystemSettings, useTools
 	return b.String()
 }
 
-// buildMessages turns the conversation path into provider messages, trimming
-// the oldest turns when the history would overflow the model's context.
-func (s *Service) buildMessages(p StartParams, sys store.SystemSettings, history []*store.Message, extraSystem, fetched []string, useTools bool) []provider.Message {
+// historyItems turns the conversation path into provider messages, oldest
+// first. Fitting them into the context window is fitContext's job.
+func (s *Service) historyItems(p StartParams, history []*store.Message, fetched []string) []histMsg {
 	userTurnsFromEnd := 0
-	var out []provider.Message
+	var out []histMsg
 	for i := len(history) - 1; i >= 0; i-- {
 		m := history[i]
 		switch m.Role {
@@ -314,23 +344,21 @@ func (s *Service) buildMessages(p StartParams, sys store.SystemSettings, history
 			if strings.TrimSpace(m.Content) == "" {
 				continue
 			}
-			out = append(out, provider.Message{Role: "assistant", Content: m.Content})
+			out = append(out, histMsg{m, provider.Message{Role: "assistant", Content: m.Content}})
 		case "user":
 			userTurnsFromEnd++
 			text := m.Content
 			if i == len(history)-1 && len(fetched) > 0 {
 				text += "\n\n" + strings.Join(fetched, "\n\n")
 			}
-			out = append(out, s.userMessage(m, text, p.Model.SupportsVision && userTurnsFromEnd <= imageTurns))
+			out = append(out, histMsg{m, s.userMessage(m, text, p.Model.SupportsVision && userTurnsFromEnd <= imageTurns)})
 		}
 	}
 	// Reverse to chronological order.
 	for i, j := 0, len(out)-1; i < j; i, j = i+1, j-1 {
 		out[i], out[j] = out[j], out[i]
 	}
-	out = trimToBudget(out, p.Model.ContextLength)
-	sysMsg := provider.Message{Role: "system", Content: s.systemPrompt(p, sys, useTools, extraSystem)}
-	return append([]provider.Message{sysMsg}, out...)
+	return out
 }
 
 func (s *Service) userMessage(m *store.Message, text string, withImages bool) provider.Message {
@@ -362,46 +390,6 @@ func (s *Service) userMessage(m *store.Message, text string, withImages bool) pr
 	}
 	parts := append([]provider.Part{{Type: "text", Text: text}}, images...)
 	return provider.Message{Role: "user", Content: parts}
-}
-
-// trimToBudget drops the oldest messages until the estimated token count
-// (≈4 chars per token, images ≈1000 tokens) fits 75% of the context window.
-// The latest message is always kept.
-func trimToBudget(msgs []provider.Message, contextLen int) []provider.Message {
-	if contextLen <= 0 {
-		contextLen = 32_000
-	}
-	budget := contextLen * 3 / 4
-	est := func(m provider.Message) int {
-		switch c := m.Content.(type) {
-		case string:
-			return len(c)/4 + 8
-		case []provider.Part:
-			n := 8
-			for _, p := range c {
-				if p.Type == "image_url" {
-					n += 1000
-				} else {
-					n += len(p.Text) / 4
-				}
-			}
-			return n
-		}
-		return 8
-	}
-	total := 0
-	for _, m := range msgs {
-		total += est(m)
-	}
-	for len(msgs) > 1 && total > budget {
-		total -= est(msgs[0])
-		msgs = msgs[1:]
-	}
-	// Don't start the history with an assistant reply.
-	for len(msgs) > 1 && msgs[0].Role == "assistant" {
-		msgs = msgs[1:]
-	}
-	return msgs
 }
 
 var urlRe = regexp.MustCompile(`https?://[^\s<>()"'\x60\]\[]+`)
@@ -520,6 +508,8 @@ func (s *Service) makeTitle(p StartParams, first *store.Message, sys store.Syste
 				Model: model.Name,
 				// Generous: reasoning models spend tokens thinking before the title.
 				MaxTokens: 1024,
+				// Titles don't need thinking: off where possible, else minimal.
+				ReasoningEffort: model.EffortFor(""),
 				Messages: []provider.Message{
 					{Role: "system", Content: "Write a short title (2 to 6 words) for a chat that begins with the user's message below. Reply with the title only: no quotes, no trailing punctuation."},
 					{Role: "user", Content: text},

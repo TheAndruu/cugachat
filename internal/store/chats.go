@@ -84,17 +84,19 @@ type Conversation struct {
 	SystemPrompt  string `json:"system_prompt"`
 	CurrentLeafID string `json:"current_leaf_id"`
 	Pinned        bool   `json:"pinned"`
-	CreatedAt     int64  `json:"created_at"`
-	UpdatedAt     int64  `json:"updated_at"`
-	DeletedAt     *int64 `json:"deleted_at,omitempty"`
+	// ReasoningEffort is the effort last picked in this chat; "" = default.
+	ReasoningEffort string `json:"reasoning_effort"`
+	CreatedAt       int64  `json:"created_at"`
+	UpdatedAt       int64  `json:"updated_at"`
+	DeletedAt       *int64 `json:"deleted_at,omitempty"`
 }
 
-const convCols = `id, user_id, folder_id, title, model_id, system_prompt, COALESCE(current_leaf_id, ''), pinned, created_at, updated_at, deleted_at`
+const convCols = `id, user_id, folder_id, title, model_id, system_prompt, COALESCE(current_leaf_id, ''), pinned, reasoning_effort, created_at, updated_at, deleted_at`
 
 func scanConv(row interface{ Scan(...any) error }) (*Conversation, error) {
 	var c Conversation
 	err := row.Scan(&c.ID, &c.UserID, &c.FolderID, &c.Title, &c.ModelID, &c.SystemPrompt, &c.CurrentLeafID, &c.Pinned,
-		&c.CreatedAt, &c.UpdatedAt, &c.DeletedAt)
+		&c.ReasoningEffort, &c.CreatedAt, &c.UpdatedAt, &c.DeletedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
 	}
@@ -153,6 +155,8 @@ type ConversationPatch struct {
 	Pinned       *bool
 	ModelID      *int64
 	SystemPrompt *string
+	// ReasoningEffort: "", "none", "low", "medium" or "high".
+	ReasoningEffort *string
 }
 
 func (s *Store) UpdateConversation(ctx context.Context, userID int64, id string, p ConversationPatch) error {
@@ -183,6 +187,9 @@ func (s *Store) UpdateConversation(ctx context.Context, userID int64, id string,
 	if p.SystemPrompt != nil {
 		sets, args = append(sets, "system_prompt = ?"), append(args, *p.SystemPrompt)
 	}
+	if p.ReasoningEffort != nil {
+		sets, args = append(sets, "reasoning_effort = ?"), append(args, *p.ReasoningEffort)
+	}
 	if len(sets) == 0 {
 		return nil
 	}
@@ -210,7 +217,7 @@ func (s *Store) RestoreConversation(ctx context.Context, userID int64, id string
 // --- messages ---
 
 type ToolStep struct {
-	Tool    string   `json:"tool"`  // web_search | fetch_url
+	Tool    string   `json:"tool"`  // web_search | fetch_url | summarize
 	Input   string   `json:"input"` // query or URL
 	Sources []Source `json:"sources,omitempty"`
 	Error   string   `json:"error,omitempty"`
@@ -561,4 +568,43 @@ func (s *Store) UsageBetween(ctx context.Context, from, to int64) ([]UsageSummar
 		out = append(out, r)
 	}
 	return out, rows.Err()
+}
+
+// Summary condenses a chat's older messages; see migrations/005_summaries.sql.
+type Summary struct {
+	ID               int64  `json:"id"`
+	ThroughMessageID string `json:"through_message_id"`
+	Content          string `json:"content"`
+	ModelName        string `json:"model_name"`
+	CreatedAt        int64  `json:"created_at"`
+}
+
+// ListSummaries returns a conversation's summaries, oldest first.
+func (s *Store) ListSummaries(ctx context.Context, convID string) ([]*Summary, error) {
+	rows, err := s.DB.QueryContext(ctx, `SELECT id, through_message_id, content, model_name, created_at
+		FROM summaries WHERE conversation_id = ? ORDER BY id`, convID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []*Summary{}
+	for rows.Next() {
+		var x Summary
+		if err := rows.Scan(&x.ID, &x.ThroughMessageID, &x.Content, &x.ModelName, &x.CreatedAt); err != nil {
+			return nil, err
+		}
+		out = append(out, &x)
+	}
+	return out, rows.Err()
+}
+
+func (s *Store) SaveSummary(ctx context.Context, convID, throughID, content, model string) (*Summary, error) {
+	x := &Summary{ThroughMessageID: throughID, Content: content, ModelName: model, CreatedAt: now()}
+	res, err := s.DB.ExecContext(ctx, `INSERT INTO summaries (conversation_id, through_message_id, content, model_name, created_at)
+		VALUES (?, ?, ?, ?, ?)`, convID, throughID, content, model, x.CreatedAt)
+	if err != nil {
+		return nil, err
+	}
+	x.ID, _ = res.LastInsertId()
+	return x, nil
 }
