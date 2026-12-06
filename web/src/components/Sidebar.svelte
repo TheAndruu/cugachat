@@ -158,7 +158,6 @@
     <a href="/" use:link onclick={close} class="btn-primary flex-1">
       <Icon name="plus" size={18} /> New chat
     </a>
-    <button class="icon-btn" onclick={newFolder} aria-label="New folder"><Icon name="folder-plus" /></button>
   </div>
   <div class="px-3 pb-2">
     <div class="relative">
@@ -186,6 +185,12 @@
         {#each pinned as c (c.id)}{@render convRow(c)}{/each}
       {/if}
 
+      <div class="flex items-center justify-between pl-3 pt-3">
+        <span class="text-xs font-medium text-muted">Folders</span>
+        <button class="icon-btn size-8" onclick={newFolder} aria-label="New folder" title="New folder">
+          <Icon name="folder-plus" size={17} />
+        </button>
+      </div>
       {#each app.folders as f (f.id)}
         <div class="group mt-1 flex items-center rounded-lg hover:bg-surface-2">
           <button class="flex min-w-0 flex-1 items-center gap-2 py-2 pl-3 text-left text-sm font-medium" onclick={() => toggleFolder(f.id)}>

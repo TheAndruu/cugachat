@@ -116,6 +116,7 @@ func convert(list []modelOut) []store.SyncedModel {
 			Deprecated:     m.Deprecated != nil && *m.Deprecated > 0 && *m.Deprecated <= now,
 			SupportsVision: slices.Contains(m.Tags, "multimodal") || slices.Contains(m.Tags, "vision"),
 			SupportsTools:  slices.Contains(m.Tags, "tools"),
+			Reasoning:      reasoningMode(m.Tags),
 		}
 		if sm.Deprecated && m.ReplacedBy != nil {
 			sm.ReplacedBy = *m.ReplacedBy
@@ -139,6 +140,20 @@ func convert(list []modelOut) []store.SyncedModel {
 		out = append(out, sm)
 	}
 	return out
+}
+
+// reasoningMode reads DeepInfra's tags. Checked live (Dec 2026) with
+// reasoning_effort: models tagged "can-disable-reasoning" (DeepSeek V4,
+// Gemma 4) or hybrid "reasoning"+"non-reasoning" (Qwen3) stop reasoning with
+// "none"; gpt-oss (just "reasoning") keeps reasoning, only less.
+func reasoningMode(tags []string) string {
+	if !slices.Contains(tags, "reasoning") {
+		return store.ReasoningNone
+	}
+	if slices.Contains(tags, "can-disable-reasoning") || slices.Contains(tags, "non-reasoning") {
+		return store.ReasoningToggle
+	}
+	return store.ReasoningEffort
 }
 
 func truncate(s string, n int) string {

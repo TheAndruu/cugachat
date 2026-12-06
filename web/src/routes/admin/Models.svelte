@@ -3,7 +3,8 @@
   import Toggle from '../../components/Toggle.svelte';
   import { api } from '../../lib/api';
   import { app } from '../../lib/app.svelte';
-  import type { AdminModel, ProviderStatus, SystemSettings } from '../../lib/types';
+  import type { AdminModel, ProviderStatus, ReasoningMode, SystemSettings } from '../../lib/types';
+  import { contextLabel, pricePerM } from '../../lib/util';
 
   let providers = $state<ProviderStatus[] | null>(null);
   let models = $state<AdminModel[]>([]);
@@ -147,15 +148,8 @@
     }
   }
 
-  function price(c: number) {
-    const d = c / 100;
-    if (d === 0) return '—';
-    // Small prices need more digits: $0.098, $0.003.
-    return '$' + (d >= 1 ? d.toFixed(2) : Number(d.toPrecision(2)).toString());
-  }
-  function ctx(n: number) {
-    return n >= 1000 ? Math.round(n / 1000) + 'k' : String(n || '—');
-  }
+  const price = pricePerM;
+  const ctx = contextLabel;
 </script>
 
 <div class="flex flex-col gap-4">
@@ -317,6 +311,7 @@
                   {#if m.zdr}<span class="badge bg-accent-soft text-ok" title="Zero data retention">ZDR</span>{:else}<span class="badge bg-danger-soft text-danger">no ZDR</span>{/if}
                   {#if m.supports_vision}<span class="badge bg-surface-2 text-muted">vision</span>{/if}
                   {#if m.supports_tools}<span class="badge bg-surface-2 text-muted">tools</span>{/if}
+                  {#if m.reasoning}<span class="badge bg-surface-2 text-muted" title={m.reasoning === 'toggle' ? 'Reasoning, can be turned off' : 'Reasoning, always on'}>reasoning</span>{/if}
                   {#if m.deprecated}<span class="badge bg-surface-2 text-accent">deprecated</span>{/if}
                   <span class="text-[11px] text-muted">{ctx(m.context_length)} ctx · {#if m.cached_input_cents_per_mtok}{price(m.cached_input_cents_per_mtok)} cached{' · '}{/if}{price(m.input_cents_per_mtok)} in / {price(m.output_cents_per_mtok)} out per 1M</span>
                   {#if m.discount > 0}<span class="badge bg-accent-soft text-ok" title="Provider discount, already included in the prices shown">{Math.round(m.discount * 100)}% off</span>{/if}
@@ -350,6 +345,20 @@
                 <div class="flex items-center justify-between text-sm">
                   <span>Accepts images</span>
                   <Toggle checked={m.supports_vision} label="Vision" onchange={(v) => patchModel(m, { supports_vision: v })} />
+                </div>
+                <div>
+                  <label class="label text-xs" for={'rs' + m.id}>Reasoning control in chats</label>
+                  <select
+                    id={'rs' + m.id}
+                    class="input"
+                    value={m.reasoning}
+                    onchange={(e) => patchModel(m, { reasoning: e.currentTarget.value as ReasoningMode })}
+                  >
+                    <option value="">None (not a reasoning model)</option>
+                    <option value="effort">Low / Medium / High (can't be turned off)</option>
+                    <option value="toggle">Off / Low / Medium / High</option>
+                  </select>
+                  <p class="mt-1 text-xs text-muted">Set automatically from the provider's tags. Change it if the model behaves differently.</p>
                 </div>
               </div>
             {/if}

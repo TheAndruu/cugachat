@@ -188,6 +188,13 @@ type userModel struct {
 	SupportsVision bool   `json:"supports_vision"`
 	SupportsTools  bool   `json:"supports_tools"`
 	ContextLength  int    `json:"context_length"`
+	// Prices are per 1M tokens in cents, as charged now (after discounts).
+	InputCentsPerMTok       float64 `json:"input_cents_per_mtok"`
+	OutputCentsPerMTok      float64 `json:"output_cents_per_mtok"`
+	CachedInputCentsPerMTok float64 `json:"cached_input_cents_per_mtok"`
+	Discount                float64 `json:"discount"`
+	Reasoning               string  `json:"reasoning"`
+	Description             string  `json:"description"`
 }
 
 func (s *Server) usableModels(r *http.Request) ([]userModel, store.SystemSettings, error) {
@@ -203,7 +210,10 @@ func (s *Server) usableModels(r *http.Request) ([]userModel, store.SystemSetting
 	for _, m := range all {
 		if m.Usable(sys.ZDROnly) {
 			out = append(out, userModel{ID: m.ID, Label: m.Label(), Name: m.Name, ZDR: m.ZDR,
-				SupportsVision: m.SupportsVision, SupportsTools: m.SupportsTools, ContextLength: m.ContextLength})
+				SupportsVision: m.SupportsVision, SupportsTools: m.SupportsTools, ContextLength: m.ContextLength,
+				InputCentsPerMTok: m.InputCentsPerMTok, OutputCentsPerMTok: m.OutputCentsPerMTok,
+				CachedInputCentsPerMTok: m.CachedInputCentsPerMTok, Discount: m.Discount,
+				Reasoning: m.Reasoning, Description: m.Description})
 		}
 	}
 	return out, sys, nil
