@@ -38,7 +38,7 @@ I wanted a chat where:
 - **it keeps itself up to date** with security fixes, since it's always running and I don't want to babysit it;
 - **other providers can be added later**, like [Ollama](https://ollama.com) for fully local AI with no outside company involved at all, or [OpenRouter](https://openrouter.ai).
 
-The answer was to host it myself: one server on the home network that keeps everyone's history in one place, without putting it on the internet. A private search engine (SearXNG) is built in for web search. [Tailscale](docs/tailscale.md) covers using it away from home.
+The answer was to host it myself: one server on the home network that keeps everyone's history in one place, without putting it on the internet. A private search engine (SearXNG) is built in for web search. Adding [Tailscale](docs/tailscale.md) covers using it away from home.
 
 Why HTTPS? Browsers only allow some features, like installing a site as an app on a phone or using the microphone, on secure (HTTPS) sites. I also didn't want to install Tailscale on every device at home, since some never leave the house. HTTPS through Caddy gives the best of both: devices at home just work, and Tailscale is there for the ones that travel.
 
