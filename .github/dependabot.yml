@@ -1,5 +1,5 @@
 # Dependabot (built into GitHub; no app to install). It opens PRs for updates;
-# ci.yml tests them, and dependabot-automerge.yml merges patch/minor/digest bumps
+# ci.yml tests them, and its automerge job merges patch/minor/digest bumps
 # once checks pass. Majors wait for you. Security fixes are opened as soon as
 # advisories are published (enable "Dependabot security updates" in settings).
 version: 2

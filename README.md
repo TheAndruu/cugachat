@@ -46,7 +46,7 @@ You'll need:
 
 ### 1. A fixed address for the server
 
-On the Nighthawk: **Advanced → Setup → LAN Setup → Address Reservation**. Reserve an IP for the server, for example `192.168.1.50`.
+On the Nighthawk: **Advanced → Setup → LAN Setup → Address Reservation**. Reserve an IP for the server, for example `10.0.0.211`.
 
 ### 2. HTTPS without exposing anything
 
@@ -60,7 +60,7 @@ Let's Encrypt only issues a certificate once you prove you control the name. It 
 
 | Type | Host | Value |
 |---|---|---|
-| A Record | `chat` | `192.168.1.50` (the reserved IP) |
+| A Record | `chat` | `10.0.0.211` (the reserved IP) |
 | CNAME Record | `_acme-challenge.chat` | `_acme-challenge.andrewcuga-acme.dedyn.io.` |
 
 Leave your existing records (the `@` ALIAS and email forwarding) as they are.
@@ -100,7 +100,7 @@ Open `https://chat.andrewcuga.com` on a device on your Wi-Fi, paste the setup to
 
 On phones, open the URL, then use **Share → Add to Home Screen** (iOS) or **Install app** (Android). It only works on your home network. On cellular the name points at a private address that goes nowhere, by design.
 
-**If the name doesn't load at home:** run `nslookup chat.andrewcuga.com`. If it doesn't return `192.168.1.50`, your router or DNS filter is blocking public names that point to private IPs (called "DNS rebinding protection"). Allow `andrewcuga.com` there.
+**If the name doesn't load at home:** run `nslookup chat.andrewcuga.com`. If it doesn't return `10.0.0.211`, your router or DNS filter is blocking public names that point to private IPs (called "DNS rebinding protection"). Allow `andrewcuga.com` there.
 
 `secrets/cougarchat_secret` encrypts the DeepInfra key in the database. It's deliberately kept outside the data volume, so a copy of the database or its backups doesn't expose the key. Keep the file safe: without it, the admin just has to re-enter the API key.
 
@@ -111,8 +111,8 @@ If the GHCR packages are private, run `docker login ghcr.io` on the server with 
 Updates happen in two places. The server never builds anything and never needs the source code.
 
 **On GitHub:**
-- **Dependabot** (`.github/dependabot.yml`, built into GitHub) opens PRs for Go modules, npm packages, Caddy and its deSEC plugin, the Docker base images (pinned by digest), SearXNG (checked daily) and GitHub Actions. `ci.yml` tests every PR. `dependabot-automerge.yml` merges patch, minor and digest updates once checks pass; majors wait for you.
-- **`release.yml`** runs on every push to `master`, and nightly at 08:00 UTC. The nightly run is needed because GitHub doesn't start workflows for merges made by auto-merge; it releases `master` only if that commit isn't `:stable` yet. Each release:
+- **Dependabot** (`.github/dependabot.yml`, built into GitHub) opens PRs for Go modules, npm packages, Caddy and its deSEC plugin, the Docker base images (pinned by digest), SearXNG (checked daily) and GitHub Actions. `ci.yml` tests every PR, and its last job merges patch, minor and digest updates only after every check has passed; majors wait for you. This works on a private repo with GitHub Free, which has no auto-merge or enforced branch protection.
+- **`release.yml`** runs on every push to `master`, and nightly at 08:00 UTC. The nightly run is needed because GitHub doesn't start workflows for merges made by a workflow; it releases `master` only if that commit isn't `:stable` yet. Each release:
   - builds all three images for amd64 and arm64;
   - smoke-tests SearXNG (it must start and answer the JSON API) and Caddy (plugin present, config valid, proxies over HTTPS);
   - scans all three images with Trivy, failing on fixable HIGH or CRITICAL issues;
@@ -135,14 +135,14 @@ journalctl -u cougarchat-update             # what happened last night
 No container is given the Docker socket. The updater runs on the host. If `compose.yml` itself ever changes in this repo, copy the new file over; that's the only manual step.
 
 ### One-time GitHub setup
-1. **Settings → General:** turn on **Allow auto-merge**.
-2. **Settings → Branches:** protect `master` and require the `web`, `go` and `caddy` status checks. Auto-merge waits for required checks, so this is what keeps untested updates out.
-3. **Settings → Code security:** turn on **Dependabot security updates**.
-4. **Settings → Actions → General:** give workflows read and write permission, so release can push to GHCR.
+1. **Settings → Code security:** turn on **Dependabot security updates**.
+2. **Settings → Actions → General:** give workflows read and write permission, so release can push to GHCR and CI can merge Dependabot PRs.
+
+No auto-merge setting or branch protection is needed, so this works on a private repo with GitHub Free. Untested code still can't reach the server: `release.yml` runs every test, smoke test and scan on `master` before moving `:stable`, and servers only pull `:stable`.
 
 ## Backups, restore and moving servers
 
-- A consistent SQLite snapshot is written nightly to `/data/backups`, and the newest 14 are kept. Admins can also press **Admin → System → Back up now**. Copy the backups off the device, for example with restic, rsync or a NAS.
+- A consistent SQLite snapshot is written nightly around 3 am (server time, `TZ`) to `/data/backups`, keeping one per day for the last 14 days. Admins can also press **Admin → System → Back up now**. Copy the backups off the device, for example with restic, rsync or a NAS.
 - Uploads live in `/data/uploads`.
 - To restore a snapshot:
   ```sh
