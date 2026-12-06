@@ -7,8 +7,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"image"
+	"image/png"
 	"io"
 	"log/slog"
+	"mime/multipart"
 	"net/http"
 	"net/http/cookiejar"
 	"net/http/httptest"
@@ -62,6 +65,16 @@ func (f *fakeProvider) ChatStream(ctx context.Context, key string, req provider.
 	f.mu.Unlock()
 	if key != "test-key-1234" {
 		return nil, &provider.APIError{Status: 401, Message: "bad key"}
+	}
+	// Like DeepInfra: a text part must carry text.
+	for _, m := range req.Messages {
+		if parts, ok := m.Content.([]provider.Part); ok {
+			for _, p := range parts {
+				if p.Type == "text" && p.Text == "" {
+					return nil, &provider.APIError{Status: 422, Message: "Input should be a valid string"}
+				}
+			}
+		}
 	}
 	last := req.Messages[len(req.Messages)-1]
 	if s, _ := last.Content.(string); strings.Contains(s, "slow") {
@@ -789,4 +802,73 @@ func TestContextEstimate(t *testing.T) {
 		prev = e
 	}
 	t.Fatal("never summarized")
+}
+
+func TestImageWithoutText(t *testing.T) {
+	h := newHarness(t)
+	h.fake.models = []store.SyncedModel{{Name: "test/zdr-model", ZDR: true, SupportsVision: true}, {Name: "partner/model"}}
+	admin, modelID := h.setupAdmin()
+	convID := h.newChat(admin)
+
+	img := image.NewRGBA(image.Rect(0, 0, 4, 4))
+	var pngBuf bytes.Buffer
+	png.Encode(&pngBuf, img)
+	var body bytes.Buffer
+	mw := multipart.NewWriter(&body)
+	fw, _ := mw.CreateFormFile("file", "photo.png")
+	fw.Write(pngBuf.Bytes())
+	mw.Close()
+	req, _ := http.NewRequest("POST", h.srv.URL+"/api/attachments", &body)
+	req.Header.Set("Content-Type", mw.FormDataContentType())
+	req.Header.Set("X-CougarChat", "1")
+	resp, err := admin.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var att struct {
+		ID   string `json:"id"`
+		Kind string `json:"kind"`
+	}
+	json.NewDecoder(resp.Body).Decode(&att)
+	resp.Body.Close()
+	if att.Kind != "image" {
+		t.Fatalf("upload: %d %+v", resp.StatusCode, att)
+	}
+
+	replyOK := func(id string) {
+		t.Helper()
+		var detail struct {
+			Messages []store.Message `json:"messages"`
+		}
+		h.do(admin, "GET", "/api/conversations/"+convID, nil, &detail)
+		for _, m := range detail.Messages {
+			if m.ID == id && (m.Status != "done" || m.Error != "") {
+				t.Fatalf("reply %s: status %s error %q", id, m.Status, m.Error)
+			}
+		}
+	}
+	// Just an image, no text.
+	var sent sendResp
+	if code := h.do(admin, "POST", "/api/conversations/"+convID+"/messages",
+		map[string]any{"content": "", "attachment_ids": []string{att.ID}, "model_id": modelID}, &sent); code != 201 {
+		t.Fatalf("send: %d", code)
+	}
+	h.stream(admin, sent.AssistantMessage.ID, "")
+	replyOK(sent.AssistantMessage.ID)
+	// The image-only message stays in the history; later turns still work.
+	parent := sent.AssistantMessage.ID
+	if code := h.do(admin, "POST", "/api/conversations/"+convID+"/messages",
+		map[string]any{"content": "what does it say?", "parent_id": parent, "model_id": modelID}, &sent); code != 201 {
+		t.Fatalf("send 2: %d", code)
+	}
+	h.stream(admin, sent.AssistantMessage.ID, "")
+	replyOK(sent.AssistantMessage.ID)
+
+	h.fake.mu.Lock()
+	defer h.fake.mu.Unlock()
+	last := h.fake.requests[len(h.fake.requests)-1]
+	parts, ok := last.Messages[1].Content.([]provider.Part)
+	if !ok || len(parts) != 1 || parts[0].Type != "image_url" {
+		t.Fatalf("image-only message sent as %#v", last.Messages[1].Content)
+	}
 }
