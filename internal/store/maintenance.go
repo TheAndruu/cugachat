@@ -25,6 +25,16 @@ type Attachment struct {
 	Path          string `json:"-"`
 	ExtractedText string `json:"-"`
 	CreatedAt     int64  `json:"created_at"`
+	// Tokens is a rough estimate of what the attachment adds to a request
+	// (≈4 characters per token for text, a flat 1000 for an image).
+	Tokens int `json:"tokens"`
+}
+
+func (a *Attachment) estimateTokens() int {
+	if a.Kind == "image" {
+		return 1000
+	}
+	return (len(a.ExtractedText)+len(a.Filename))/4 + 8
 }
 
 const attCols = `id, user_id, COALESCE(message_id, ''), kind, filename, mime, size, path, extracted_text, created_at`
@@ -35,11 +45,13 @@ func scanAtt(row interface{ Scan(...any) error }) (*Attachment, error) {
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
 	}
+	a.Tokens = a.estimateTokens()
 	return &a, err
 }
 
 func (s *Store) CreateAttachment(ctx context.Context, a *Attachment) error {
 	a.CreatedAt = now()
+	a.Tokens = a.estimateTokens()
 	_, err := s.DB.ExecContext(ctx, `INSERT INTO attachments (id, user_id, kind, filename, mime, size, path, extracted_text, created_at)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`, a.ID, a.UserID, a.Kind, a.Filename, a.Mime, a.Size, a.Path, a.ExtractedText, a.CreatedAt)
 	return err

@@ -91,18 +91,8 @@ func fitContext(ctx context.Context, sysText string, items []histMsg, sums []*st
 		return build("", items), nil, nil
 	}
 
-	// The furthest-reaching saved summary on this branch, if any.
-	start, prior := 0, ""
-	index := make(map[string]int, len(items))
-	for i, it := range items {
-		index[it.src.ID] = i
-	}
-	best := -1
-	for _, s := range sums {
-		if i, ok := index[s.ThroughMessageID]; ok && i >= best {
-			best, prior = i, s.Content
-		}
-	}
+	start := 0
+	best, prior := bestSummary(items, sums)
 	if best >= 0 {
 		start = best + 1
 		blockTok := estimateTokens(provider.Message{Content: summaryBlock(prior)})
@@ -142,6 +132,22 @@ func fitContext(ctx context.Context, sysText string, items []histMsg, sums []*st
 	}
 	saved = &store.Summary{ThroughMessageID: items[cut-1].src.ID, Content: text, ModelName: model}
 	return build(text, items[cut:]), saved, &store.ToolStep{Tool: "summarize", Input: model}
+}
+
+// bestSummary finds the furthest-reaching saved summary on this branch: the
+// index of the last message it covers, or -1.
+func bestSummary(items []histMsg, sums []*store.Summary) (int, string) {
+	index := make(map[string]int, len(items))
+	for i, it := range items {
+		index[it.src.ID] = i
+	}
+	best, prior := -1, ""
+	for _, s := range sums {
+		if i, ok := index[s.ThroughMessageID]; ok && i >= best {
+			best, prior = i, s.Content
+		}
+	}
+	return best, prior
 }
 
 // trimToBudget drops the oldest messages until the estimate fits budget
@@ -203,7 +209,7 @@ func (s *Service) summarizer(p StartParams, sys store.SystemSettings, prevModel 
 		for _, it := range part {
 			m := it.msg
 			if it.src.Role == "user" {
-				m = s.userMessage(it.src, it.src.Content, false)
+				m = s.userMessage(it.src, it.src.Content, false, false)
 			}
 			msgs = append(msgs, histMsg{it.src, m})
 		}

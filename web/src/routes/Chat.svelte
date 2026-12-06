@@ -10,7 +10,7 @@
   import { app } from '../lib/app.svelte';
   import { link, router } from '../lib/router.svelte';
   import { deepestLeaf, defaultLeaf, pathTo, siblings } from '../lib/tree';
-  import type { Attachment, Conversation, Message, ReasoningEffort, Summary, ToolStep } from '../lib/types';
+  import type { Attachment, ContextEstimate, Conversation, Message, ReasoningEffort, Summary, ToolStep } from '../lib/types';
 
   let { id }: { id?: string } = $props();
 
@@ -44,6 +44,64 @@
   const busy = $derived(messages.some((m) => m.status === 'streaming'));
   const model = $derived(app.models.find((m) => m.id === modelId));
   const webAvailable = $derived(!!app.config?.web_search_enabled);
+  const composerDisabled = $derived(app.models.length === 0 || !!conv?.deleted_at);
+
+  // --- context estimate for the meter in the composer ---
+  let contextEst = $state<ContextEstimate | null>(null);
+  let estSeq = 0;
+  $effect(() => {
+    // Re-estimate when the branch, model or web search changes, and once a
+    // reply has finished (not while it streams).
+    const params = new URLSearchParams();
+    if (!modelId || busy) return;
+    params.set('model_id', String(modelId));
+    const leaf = path[path.length - 1]?.id;
+    if (conv && leaf) {
+      params.set('conversation_id', conv.id);
+      params.set('leaf_id', leaf);
+    }
+    if (webOn && webAvailable) params.set('web', '1');
+    const seq = ++estSeq;
+    const t = setTimeout(() => {
+      api
+        .get<ContextEstimate>('/api/context?' + params)
+        .then((e) => seq === estSeq && (contextEst = e))
+        .catch(() => seq === estSeq && (contextEst = null));
+    }, 250);
+    return () => clearTimeout(t);
+  });
+
+  // --- drag and drop files anywhere on the chat ---
+  let composer: ReturnType<typeof Composer> | undefined = $state();
+  let dragDepth = 0;
+  let dragging = $state(false);
+  const hasFiles = (e: DragEvent) => !!e.dataTransfer?.types.includes('Files');
+  function onDragEnter(e: DragEvent) {
+    if (!hasFiles(e) || composerDisabled || notFound) return;
+    dragDepth++;
+    dragging = true;
+  }
+  function onDragOver(e: DragEvent) {
+    if (!hasFiles(e) || composerDisabled || notFound) return;
+    e.preventDefault();
+    e.dataTransfer!.dropEffect = 'copy';
+  }
+  function onDragLeave(e: DragEvent) {
+    if (!hasFiles(e)) return;
+    dragDepth = Math.max(0, dragDepth - 1);
+    if (dragDepth === 0) dragging = false;
+  }
+  function onDrop(e: DragEvent) {
+    if (!hasFiles(e)) return;
+    e.preventDefault();
+    dragDepth = 0;
+    dragging = false;
+    const files = e.dataTransfer?.files;
+    if (files?.length && !composerDisabled && !notFound) {
+      composer?.addFiles(files);
+      composer?.focus();
+    }
+  }
 
   // --- live streams ---
   interface Stream {
@@ -279,7 +337,23 @@
   }
 </script>
 
-<div class="flex h-full flex-col">
+<div
+  class="relative flex h-full flex-col"
+  ondragenter={onDragEnter}
+  ondragover={onDragOver}
+  ondragleave={onDragLeave}
+  ondrop={onDrop}
+  role="presentation"
+>
+  {#if dragging}
+    <div
+      class="pointer-events-none absolute inset-2 z-30 flex flex-col items-center justify-center gap-2 rounded-2xl border-2 border-dashed border-accent bg-bg/85 text-accent"
+    >
+      <Icon name="paperclip" size={28} />
+      <p class="font-medium">Drop files to attach</p>
+      <p class="text-xs text-muted">Images, PDFs and text files</p>
+    </div>
+  {/if}
   <header class="safe-top flex shrink-0 items-center gap-1 border-b border-line bg-bg/90 px-2 py-1.5 backdrop-blur md:border-transparent">
     <button class="icon-btn md:hidden" onclick={() => (app.sidebarOpen = true)} aria-label="Open menu"><Icon name="menu" /></button>
     <div class="flex min-w-0 flex-1 justify-center md:justify-start">
@@ -353,6 +427,7 @@
 
   {#if !notFound}
     <Composer
+      bind:this={composer}
       {busy}
       {webAvailable}
       bind:webOn
@@ -360,7 +435,8 @@
       bind:effort
       onEffort={(e) => localStorage.setItem('reasoningEffort', e)}
       supportsVision={!!model?.supports_vision}
-      disabled={app.models.length === 0 || !!conv?.deleted_at}
+      context={contextEst}
+      disabled={composerDisabled}
       onSend={(c, a) => send(c, a)}
       onStop={stop}
     />
