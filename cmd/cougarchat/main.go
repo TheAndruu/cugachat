@@ -3,6 +3,9 @@
 //	cougarchat serve                     run the server (default)
 //	cougarchat healthcheck               exit 0 if the local server is healthy (for Docker)
 //	cougarchat reset-password <username> print a new temporary password for a user
+//	cougarchat install [--no-questions] [folder]
+//	                                     copy the deploy files into folder (default
+//	                                     /out) and, on a terminal, ask for .env settings
 package main
 
 import (
@@ -24,12 +27,15 @@ import (
 	"cougarchat/internal/chat"
 	"cougarchat/internal/config"
 	"cougarchat/internal/httpapi"
+	"cougarchat/internal/installer"
 	"cougarchat/internal/provider"
 	"cougarchat/internal/provider/deepinfra"
 	"cougarchat/internal/secrets"
 	"cougarchat/internal/store"
 	"cougarchat/internal/tools/fetch"
 	"cougarchat/web"
+
+	"golang.org/x/term"
 )
 
 // version is set at build time with -ldflags "-X main.version=...".
@@ -52,10 +58,12 @@ func main() {
 		} else {
 			err = resetPassword(os.Args[2])
 		}
+	case "install":
+		err = install(os.Args[2:])
 	case "version", "--version", "-v":
 		fmt.Println(version)
 	default:
-		err = fmt.Errorf("unknown command %q (expected serve, healthcheck, reset-password, version)", cmd)
+		err = fmt.Errorf("unknown command %q (expected serve, healthcheck, reset-password, install, version)", cmd)
 	}
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "error:", err)
@@ -289,4 +297,36 @@ func resetPassword(username string) error {
 	_ = st.DeleteUserSessions(ctx, u.ID, nil)
 	fmt.Printf("Temporary password for %s: %s\n(they'll be asked to change it at sign-in)\n", u.Username, temp)
 	return nil
+}
+
+// install copies the deploy files shipped in the image into a mounted folder:
+//
+//	docker run --rm -it --user "$(id -u):$(id -g)" -v "$PWD:/out" ghcr.io/theandruu/cougarchat:stable install
+func install(args []string) error {
+	dst := "/out"
+	ask := true
+	for _, a := range args {
+		switch {
+		case a == "--no-questions":
+			ask = false
+		case strings.HasPrefix(a, "-"):
+			return fmt.Errorf("unknown option %q (expected --no-questions)", a)
+		default:
+			dst = a
+		}
+	}
+	src := os.Getenv("COUGARCHAT_DEPLOY_DIR")
+	if src == "" {
+		src = "/deploy"
+	}
+	fd := int(os.Stdin.Fd())
+	interactive := ask && term.IsTerminal(fd)
+	o := installer.Options{Src: src, Dst: dst, In: os.Stdin, Out: os.Stdout, Interactive: interactive}
+	if interactive {
+		o.ReadSecret = func() (string, error) {
+			b, err := term.ReadPassword(fd)
+			return string(b), err
+		}
+	}
+	return installer.Run(o)
 }

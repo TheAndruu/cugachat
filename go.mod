@@ -7,6 +7,7 @@ require (
 	github.com/JohannesKaufmann/html-to-markdown/v2 v2.5.2
 	github.com/ledongthuc/pdf v0.0.0-20261125152515-e8918f005efa
 	golang.org/x/crypto v0.60.0
+	golang.org/x/term v0.48.0
 	modernc.org/sqlite v1.64.0
 )
 

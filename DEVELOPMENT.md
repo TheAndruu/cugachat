@@ -77,6 +77,13 @@ The deployment's own settings, such as the HTTPS profile, DNS provider and ports
   5. attaches the deploy files to the rolling `stable` GitHub Release.
 - **`scan.yml`** re-scans the `:stable` images every Monday.
 
+### How installing works
+
+`cougarchat install [folder]` (default `/out`, run via `docker run … -v "$PWD:/out" … install`) copies `compose.yml`, `update.sh` and `.env.example` from `/deploy` in the image into the mounted folder (code in `internal/installer`).
+- On a terminal (`-it`), it asks for timezone, port and optional HTTPS settings and writes `.env`. Without a terminal, or with `--no-questions`, it writes defaults.
+- An existing `.env` is never changed. Running it again just refreshes the other files.
+- An older install (with a `compose.yml` that still uses `secrets/`) only gets the new `update.sh`. Running that migrates `.env` first.
+
 ### How `update.sh` works
 
 Each run:

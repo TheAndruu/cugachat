@@ -50,24 +50,31 @@ In a terminal on that computer:
 
 ```sh
 mkdir -p ~/cougarchat && cd ~/cougarchat
-docker create --name cougarchat-files ghcr.io/theandruu/cougarchat:stable
-docker cp cougarchat-files:/deploy/. . && docker rm cougarchat-files
-cp .env.example .env
+docker run --rm -it --pull always --user "$(id -u):$(id -g)" -v "$PWD:/out" ghcr.io/theandruu/cougarchat:stable install
+```
+
+(On Windows, leave out `--user "$(id -u):$(id -g)"`.)
+
+**For scripts and AI agents:** run the same command without `-it` (or add `--no-questions` after `install`). It then asks nothing: it saves the files with default settings (plain HTTP on port 8080). To set up HTTPS, edit `.env` as described in [Setting up HTTPS](#setting-up-https).
+
+This asks a few questions (timezone, and whether to set up HTTPS now) and saves three files in the folder: `compose.yml`, `update.sh` and your settings in `.env`. Then start CougarChat:
+
+```sh
 docker compose up -d
 docker compose logs cougarchat | grep setup_token
 ```
 
-This downloads CougarChat, copies its three setup files (`compose.yml`, `.env` and `update.sh`) into the folder, and starts it. The last line prints a one-time **setup token**.
+The last line prints a one-time **setup token**.
 
 Then:
 
-1. Open `http://<the computer's IP address>:8080` in a browser and paste the setup token to create the admin account.
+1. Open the address the installer showed you (`http://<the computer's IP address>:8080`, or your `https://` name) and paste the setup token to create the admin account.
 2. **Admin → Models:** paste your DeepInfra key and turn on a few models.
 3. **Admin → Web search:** turn it on.
 4. **Admin → Users:** add an account for each person. Each gets a temporary password and picks their own when they first sign in.
 5. In your router's settings, give the computer a fixed IP address ("DHCP reservation" or "address reservation"), so the address doesn't change.
 
-Your settings go in `.env`. Don't edit `compose.yml`: updates replace it.
+Your settings live in `.env`, which you can edit any time (then run `docker compose up -d`). Don't edit `compose.yml`: updates replace it.
 
 ## HTTP or HTTPS?
 
@@ -83,7 +90,7 @@ Your settings go in `.env`. Don't edit `compose.yml`: updates replace it.
 
 You need a name for the server, and a DNS service that lets CougarChat prove it owns that name to [Let's Encrypt](https://letsencrypt.org) (the free certificate provider). Pick one of the three options below.
 
-Each option adds a few lines to `.env`. All of them start with:
+If you chose HTTPS during install, your `.env` is already set: just do the DNS step for your option. To add HTTPS later, add the lines below to `.env`. All options start with:
 
 ```sh
 COMPOSE_PROFILES=https       # turn on HTTPS
