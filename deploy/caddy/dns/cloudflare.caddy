@@ -1,0 +1,3 @@
+# Cloudflare. CLOUDFLARE_API_TOKEN: an API token with Zone → DNS → Edit for
+# your domain (My Profile → API Tokens → "Edit zone DNS" template).
+dns cloudflare {env.CLOUDFLARE_API_TOKEN}

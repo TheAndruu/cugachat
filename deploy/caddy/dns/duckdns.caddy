@@ -1,0 +1,4 @@
+# DuckDNS (duckdns.org). DUCKDNS_TOKEN: the token shown on your DuckDNS page.
+dns duckdns {env.DUCKDNS_TOKEN}
+# DuckDNS can be slow to serve a new TXT record everywhere.
+propagation_delay 2m

@@ -3,5 +3,9 @@
 **/node_modules
 web/dist
 deploy
+# Shipped inside the app image so servers can install and update from it.
+!deploy/compose.yml
+!deploy/update.sh
+!deploy/.env.example
 *.md
 data

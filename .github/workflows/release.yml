@@ -187,3 +187,28 @@ jobs:
           for img in "$base" "$base-searxng" "$base-caddy"; do
             docker buildx imagetools create -t "$img:stable" "$img:sha-${GITHUB_SHA::7}"
           done
+
+  # The deploy files are also inside the app image (/deploy), which is how
+  # servers install and update. This attaches them to a "stable" GitHub
+  # Release too, for anyone who'd rather download them directly:
+  # https://github.com/<owner>/<repo>/releases/latest/download/compose.yml
+  files:
+    needs: promote
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+      - name: Attach the deploy files to the "stable" release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          cp deploy/.env.example env.example
+          git tag -f stable && git push -f origin refs/tags/stable
+          notes="Deploy files for the images now tagged :stable (commit ${GITHUB_SHA::7}). See the README's Install section."
+          if gh release view stable >/dev/null 2>&1; then
+            gh release edit stable --title stable --notes "$notes" --latest
+          else
+            gh release create stable --title stable --notes "$notes" --latest
+          fi
+          gh release upload stable deploy/compose.yml deploy/update.sh env.example --clobber

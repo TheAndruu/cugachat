@@ -1,7 +1,7 @@
 # Local test stack: builds the app and SearXNG images from this checkout and
-# runs them as production does, minus Caddy (plain HTTP on localhost).
-# Use `make up`. App: http://localhost:8090. Separate project name, so its
-# data never mixes with a real deployment on the same machine.
+# runs them as production does in plain HTTP mode (no Caddy). Use `make up`,
+# which also limits the app to http://localhost:8090. Separate project name, so
+# its data never mixes with a real deployment on the same machine.
 name: cougarchat-local
 
 services:
@@ -11,14 +11,7 @@ services:
       args:
         VERSION: local
     image: cougarchat:local
-    ports:
-      - "127.0.0.1:${LOCAL_PORT:-8090}:8080"
-    environment:
-      COUGARCHAT_COOKIE_SECURE: "auto" # plain http on localhost
 
   searxng:
     build: ./searxng
     image: cougarchat-searxng:local
-
-  caddy:
-    profiles: ["https"] # not started locally

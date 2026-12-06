@@ -1,25 +1,29 @@
-# CougarChat stack: Caddy (HTTPS) → app → SearXNG, for your home network.
-# The server needs only this file, .env, secrets/cougarchat_secret and
-# update.sh; everything else comes from images that CI tests, scans and
-# promotes to :stable. Setup: README.md → "Deploy".
+# CougarChat: app + SearXNG (web search), plus Caddy for HTTPS when
+# COMPOSE_PROFILES=https is set in .env. Setup: README.md → "Install".
 #
-# Only Caddy publishes ports (80/443 on the LAN). Don't forward them on your
-# router: the certificate is issued via DNS, so nothing needs to be reachable
-# from the internet.
+# The server needs only this file, .env and update.sh. All three come out of the
+# app image, and update.sh replaces this file whenever a new :stable image
+# brings a changed one, so don't edit it: put your settings in .env.
+#
+# Nothing here needs to be reachable from the internet. Don't forward ports on
+# your router: with HTTPS, the certificate is issued via DNS.
 name: cougarchat
 
 services:
   cougarchat:
-    image: ${COUGARCHAT_IMAGE:-ghcr.io/OWNER/cougarchat:stable}
+    image: ${COUGARCHAT_IMAGE:-ghcr.io/theandruu/cougarchat:stable}
     restart: unless-stopped
     environment:
-      COUGARCHAT_SECRET_KEY_FILE: /run/secrets/cougarchat_secret
-      COUGARCHAT_COOKIE_SECURE: "true" # served over HTTPS by Caddy
       TZ: ${TZ:-UTC}
-    secrets:
-      - cougarchat_secret
+    ports:
+      # Plain HTTP on your network. With HTTPS, set COUGARCHAT_BIND=127.0.0.1
+      # so people can only come in through Caddy.
+      - "${COUGARCHAT_BIND:-0.0.0.0}:${COUGARCHAT_PORT:-8080}:8080"
     volumes:
       - cougarchat-data:/data
+      # The key that encrypts provider API keys, created on first start. It's
+      # kept out of the data volume so database backups never contain it.
+      - ${COUGARCHAT_KEYS:-cougarchat-keys}:/keys
     read_only: true
     tmpfs:
       - /tmp
@@ -32,10 +36,10 @@ services:
 
   searxng:
     # Built by CI from deploy/searxng (official image + our settings.yml).
-    image: ${SEARXNG_IMAGE:-ghcr.io/OWNER/cougarchat-searxng:stable}
+    image: ${SEARXNG_IMAGE:-ghcr.io/theandruu/cougarchat-searxng:stable}
     restart: unless-stopped
     environment:
-      SEARXNG_SECRET: ${SEARXNG_SECRET:?set SEARXNG_SECRET in .env}
+      SEARXNG_SECRET: ${SEARXNG_SECRET:-} # random per start when empty
       SEARXNG_BASE_URL: http://searxng:8080/
     # The entrypoint always writes a default settings.yml into /etc/searxng
     # (ours is read from elsewhere, see deploy/searxng/Dockerfile). Without
@@ -53,13 +57,17 @@ services:
       - SETUID
 
   caddy:
-    # Built by CI from deploy/caddy (Caddy + deSEC DNS plugin + our Caddyfile).
-    image: ${CADDY_IMAGE:-ghcr.io/OWNER/cougarchat-caddy:stable}
+    # Built by CI from deploy/caddy (Caddy + DNS plugins + our Caddyfile).
+    profiles: ["https"]
+    image: ${CADDY_IMAGE:-ghcr.io/theandruu/cougarchat-caddy:stable}
     restart: unless-stopped
     environment:
-      COUGARCHAT_HOST: ${COUGARCHAT_HOST:?set COUGARCHAT_HOST in .env}
-      DESEC_TOKEN: ${DESEC_TOKEN:?set DESEC_TOKEN in .env}
-      ACME_CHALLENGE_DOMAIN: ${ACME_CHALLENGE_DOMAIN:?set ACME_CHALLENGE_DOMAIN in .env}
+      COUGARCHAT_HOST: ${COUGARCHAT_HOST:-}
+      DNS_PROVIDER: ${DNS_PROVIDER:-desec}
+      ACME_CHALLENGE_DOMAIN: ${ACME_CHALLENGE_DOMAIN:-_acme-challenge.${COUGARCHAT_HOST:-}}
+      DESEC_TOKEN: ${DESEC_TOKEN:-}
+      DUCKDNS_TOKEN: ${DUCKDNS_TOKEN:-}
+      CLOUDFLARE_API_TOKEN: ${CLOUDFLARE_API_TOKEN:-}
     ports:
       - "80:8080"
       - "443:8443"
@@ -77,11 +85,8 @@ services:
     depends_on:
       - cougarchat
 
-secrets:
-  cougarchat_secret:
-    file: ./secrets/cougarchat_secret
-
 volumes:
   cougarchat-data:
+  cougarchat-keys:
   caddy-data:
   caddy-config:

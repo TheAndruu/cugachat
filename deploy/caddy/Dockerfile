@@ -1,4 +1,4 @@
-# Caddy + deSEC DNS plugin, built from this folder's go.mod (Dependabot keeps
+# Caddy + DNS plugins (deSEC, DuckDNS, Cloudflare), built from this folder's go.mod (Dependabot keeps
 # Caddy and the plugin current) onto a distroless, non-root image.
 FROM --platform=$BUILDPLATFORM golang:1.27-alpine@sha256:70bd7ddea8b6cbe5d6943cde279d6b67feb10cc924fb9100d1d8757c1575b280 AS build
 ARG TARGETOS
@@ -15,6 +15,7 @@ COPY --from=build /out/caddy /usr/bin/caddy
 COPY --from=build --chown=65532:65532 /out/data /data
 COPY --from=build --chown=65532:65532 /out/config /config
 COPY Caddyfile /etc/caddy/Caddyfile
+COPY dns /etc/caddy/dns
 ENV XDG_DATA_HOME=/data \
     XDG_CONFIG_HOME=/config
 VOLUME ["/data", "/config"]

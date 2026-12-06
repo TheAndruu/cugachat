@@ -44,7 +44,7 @@ general:
   contact_url: false
 
 server:
-  # Overridden by the SEARXNG_SECRET environment variable (see compose.yml).
+  # Replaced at startup by SEARXNG_SECRET (random per start unless set; see entrypoint.sh).
   secret_key: "set-SEARXNG_SECRET-in-.env"
   # Private instance used by one trusted client: no bot limiter, so no Valkey.
   limiter: false

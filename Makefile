@@ -33,9 +33,13 @@ dev:
 # Full stack in Docker as in production (app + its own SearXNG), minus Caddy.
 # Builds both images from this checkout; app at http://localhost:8090
 # (LOCAL_PORT=... to change). Data lives in the cougarchat-local_* volumes.
-LOCAL = cd deploy && docker compose -f compose.yml -f compose.local.yml --env-file .env.local
+# An older checkout's deploy/secrets/cougarchat_secret keeps being used, so a
+# saved API key still decrypts; otherwise the key lives in a volume.
+LOCAL = cd deploy && env COUGARCHAT_BIND=127.0.0.1 COUGARCHAT_PORT=$${LOCAL_PORT:-8090} \
+	$$([ -f secrets/cougarchat_secret ] && echo COUGARCHAT_KEYS=./secrets) \
+	docker compose -f compose.yml -f compose.local.yml --env-file .env.local
 
-up: deploy/secrets/cougarchat_secret deploy/.env.local
+up: deploy/.env.local
 	$(LOCAL) up -d --build --wait
 	@$(LOCAL) logs cougarchat | grep -o 'setup_token=[^ ]*' | tail -1 || true
 	@echo "CougarChat: http://localhost:$${LOCAL_PORT:-8090}  (make logs / make down)"
@@ -46,14 +50,8 @@ down:
 logs:
 	$(LOCAL) logs -f
 
-deploy/secrets/cougarchat_secret:
-	@mkdir -p deploy/secrets
-	openssl rand -base64 32 > $@
-	chmod 644 $@
-
-# Caddy isn't started locally, but compose still requires its settings.
 deploy/.env.local:
-	printf 'SEARXNG_SECRET=%s\nTZ=%s\nCOUGARCHAT_HOST=localhost\nDESEC_TOKEN=unused-locally\nACME_CHALLENGE_DOMAIN=unused.invalid\n' "$$(openssl rand -hex 32)" "$$(readlink /etc/localtime | sed 's|.*zoneinfo/||')" > $@
+	printf 'TZ=%s\n' "$$(readlink /etc/localtime | sed 's|.*zoneinfo/||')" > $@
 
 docker:
 	docker buildx build --platform linux/amd64,linux/arm64 --build-arg VERSION=$(VERSION) -t cougarchat:$(VERSION) .

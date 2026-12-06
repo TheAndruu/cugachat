@@ -109,6 +109,15 @@ func serve() error {
 	// Supported providers, in the order the admin screen lists them. Adding one
 	// (e.g. OpenRouter) means implementing provider.Provider and listing it here.
 	providers := provider.NewRegistry(di)
+	if cfg.SecretKeyCreated {
+		log.Info("created a new secret key for encrypting API keys", "file", cfg.SecretKeyFile)
+		for _, p := range providers.All() {
+			if _, err := st.GetProviderKey(ctx, p.Info().ID); err == nil {
+				log.Warn("a saved API key was encrypted with a different secret key and can't be read; re-enter it in Admin → Models, or restore the old key file",
+					"provider", p.Info().Name, "file", cfg.SecretKeyFile)
+			}
+		}
+	}
 	hub := chat.NewHub()
 	chatSvc := &chat.Service{
 		Store: st, Hub: hub, Providers: providers, Secrets: box, Fetcher: fetch.New(),

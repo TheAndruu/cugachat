@@ -24,13 +24,21 @@ COPY web/embed.go ./web/embed.go
 COPY --from=web /src/web/dist ./web/dist
 RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH \
     go build -trimpath -ldflags "-s -w -X main.version=${VERSION}" -o /out/cougarchat ./cmd/cougarchat \
- && mkdir -p /out/data
+ && mkdir -p /out/data /out/keys
 
 FROM gcr.io/distroless/static-debian13:nonroot@sha256:8ce6dd87e9823c5b48dcfb2c8604714ccb351ce59607327bcc4957448da279b5
 COPY --from=build /out/cougarchat /cougarchat
 COPY --from=build --chown=65532:65532 /out/data /data
+# The key that encrypts provider API keys is created here on first start.
+# compose.yml gives it its own volume, apart from /data, so backups of the
+# database never include it.
+COPY --from=build --chown=65532:65532 /out/keys /keys
+# The deploy files travel with the image: the install copies them out, and
+# update.sh picks up a new compose.yml from each :stable image it pulls.
+COPY deploy/compose.yml deploy/update.sh deploy/.env.example /deploy/
 ENV COUGARCHAT_DATA_DIR=/data \
-    COUGARCHAT_ADDR=:8080
+    COUGARCHAT_ADDR=:8080 \
+    COUGARCHAT_SECRET_KEY_FILE=/keys/cougarchat_secret
 VOLUME ["/data"]
 EXPOSE 8080
 USER 65532:65532

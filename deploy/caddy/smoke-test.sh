@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Checks a Caddy image: the deSEC plugin is present, the real Caddyfile is
-# valid, and the container becomes healthy and proxies to an upstream.
+# Checks a Caddy image: the DNS plugins are present, the real Caddyfile is
+# valid with each DNS provider, and the container becomes healthy and proxies to an upstream.
 # Uses a throwaway copy of the Caddyfile with a self-signed certificate, so no
 # request ever goes to Let's Encrypt or deSEC.
 #   smoke-test.sh <image>
@@ -11,10 +11,17 @@ tmp="$(mktemp -d)"
 net="caddy-smoke-$$"
 trap 'docker rm -f "$net-caddy" "$net-up" >/dev/null 2>&1 || true; docker network rm "$net" >/dev/null 2>&1 || true; rm -rf "$tmp"' EXIT
 
-docker run --rm "$img" list-modules | grep -qx dns.providers.desec || { echo "deSEC plugin missing"; exit 1; }
+modules="$(docker run --rm "$img" list-modules)"
+for p in desec duckdns cloudflare; do
+  grep -qx "dns.providers.$p" <<<"$modules" || { echo "$p plugin missing"; exit 1; }
+  docker run --rm -e COUGARCHAT_HOST=chat.example.test -e DNS_PROVIDER=$p \
+    -e ACME_CHALLENGE_DOMAIN=_acme-challenge.acme.example.test \
+    -e DESEC_TOKEN=x -e DUCKDNS_TOKEN=x -e CLOUDFLARE_API_TOKEN=0123456789abcdefghijABCDEFGHIJ0123456789 \
+    "$img" validate --config /etc/caddy/Caddyfile --adapter caddyfile >/dev/null 2>&1 \
+    || { docker run --rm -e COUGARCHAT_HOST=chat.example.test -e DNS_PROVIDER=$p -e ACME_CHALLENGE_DOMAIN=_acme-challenge.acme.example.test "$img" validate --config /etc/caddy/Caddyfile --adapter caddyfile; echo "Caddyfile invalid with DNS_PROVIDER=$p"; exit 1; }
+done
 
-env=(-e COUGARCHAT_HOST=chat.example.test -e DESEC_TOKEN=x -e ACME_CHALLENGE_DOMAIN=_acme-challenge.x.dedyn.io)
-docker run --rm "${env[@]}" "$img" validate --config /etc/caddy/Caddyfile --adapter caddyfile
+env=(-e COUGARCHAT_HOST=chat.example.test -e DNS_PROVIDER=desec -e DESEC_TOKEN=x -e ACME_CHALLENGE_DOMAIN=_acme-challenge.acme.example.test)
 
 python3 - "$dir/Caddyfile" "$tmp/Caddyfile" <<'PY'
 import re, sys
@@ -38,4 +45,4 @@ done
 [ "$status" = healthy ] || { docker logs "$net-caddy"; echo "Caddy did not become healthy"; exit 1; }
 out="$(docker run --rm --network "$net" curlimages/curl:latest -sk --resolve chat.example.test:8443:"$(docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' "$net-caddy")" https://chat.example.test:8443/api/health)"
 [ "$out" = upstream-ok ] || { docker logs "$net-caddy"; echo "proxy check failed: $out"; exit 1; }
-echo "Caddy OK: plugin present, config valid, healthy, proxies over HTTPS"
+echo "Caddy OK: DNS plugins present, config valid for each provider, healthy, proxies over HTTPS"

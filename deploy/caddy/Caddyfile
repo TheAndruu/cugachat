@@ -1,14 +1,18 @@
-# CougarChat front door: HTTPS for a LAN-only hostname.
+# CougarChat front door: HTTPS for a LAN-only hostname. Only runs when
+# COMPOSE_PROFILES=https is set in .env.
 #
-# The certificate comes from Let's Encrypt via the DNS challenge. Your DNS
-# has a CNAME from _acme-challenge.<host> to a name hosted at deSEC, and
-# Caddy writes the temporary TXT record there with a deSEC token. Let's Encrypt
-# never connects to this machine, so nothing has to be open to the internet.
+# The certificate comes from Let's Encrypt via the DNS challenge: Caddy writes
+# a temporary TXT record through your DNS provider's API, so Let's Encrypt
+# never connects to this machine and nothing has to be open to the internet.
 #
-# Settings come from the environment (see deploy/.env.example):
+# Settings come from the environment (see .env.example):
 #   COUGARCHAT_HOST        e.g. chat.example.com
-#   DESEC_TOKEN            deSEC API token for the challenge name
-#   ACME_CHALLENGE_DOMAIN  e.g. _acme-challenge.acme.example.com
+#   DNS_PROVIDER           desec (default), duckdns or cloudflare (dns/<name>.caddy)
+#   ACME_CHALLENGE_DOMAIN  where the TXT record goes; defaults to
+#                          _acme-challenge.<host>, or set it to the target of
+#                          a CNAME to delegate the challenge elsewhere
+#   plus that provider's token (DESEC_TOKEN, DUCKDNS_TOKEN or
+#   CLOUDFLARE_API_TOKEN)
 #
 # Caddy runs as a non-root user, so it listens on 8080/8443 inside the
 # container; compose maps the host's 80/443 to them.
@@ -33,16 +37,8 @@ http:// {
 
 {$COUGARCHAT_HOST} {
 	tls {
-		dns desec {
-			token {env.DESEC_TOKEN}
-		}
+		import /etc/caddy/dns/{$DNS_PROVIDER:desec}.caddy
 		dns_challenge_override_domain {$ACME_CHALLENGE_DOMAIN}
-		# deSEC's second nameserver (ns2.desec.org) can take several minutes to
-		# get a new record, and Caddy's own check passes as soon as ns1 has it.
-		# Wait long enough that Let's Encrypt sees it from every location. This
-		# only delays getting a certificate, which happens in the background.
-		propagation_delay 15m
-		propagation_timeout -1
 	}
 
 	header {

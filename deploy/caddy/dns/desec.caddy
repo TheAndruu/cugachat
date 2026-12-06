@@ -1,0 +1,11 @@
+# deSEC (desec.io). DESEC_TOKEN: a deSEC API token, ideally limited to the
+# challenge domain.
+dns desec {
+	token {env.DESEC_TOKEN}
+}
+# deSEC's second nameserver can take several minutes to get a new record, and
+# Caddy's own check passes as soon as the first has it. Wait long enough that
+# Let's Encrypt sees it from every location. This only delays getting a
+# certificate, which happens in the background.
+propagation_delay 15m
+propagation_timeout -1

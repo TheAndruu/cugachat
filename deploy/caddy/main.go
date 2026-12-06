@@ -1,6 +1,6 @@
-// Command caddy is Caddy with the deSEC DNS plugin, used by CougarChat to get
-// a Let's Encrypt certificate for a LAN-only hostname via the ACME DNS
-// challenge. Versions live in go.mod so Dependabot can update them.
+// Command caddy is Caddy with DNS plugins (deSEC, DuckDNS, Cloudflare), used
+// by CougarChat to get a Let's Encrypt certificate for a LAN-only hostname via
+// the ACME DNS challenge. DNS_PROVIDER picks one (see dns/*.caddy). Versions live in go.mod so Dependabot can update them.
 //
 // It adds one subcommand, "healthcheck", because the distroless runtime image
 // has no shell or curl for Docker's HEALTHCHECK.
@@ -14,7 +14,9 @@ import (
 
 	caddycmd "github.com/caddyserver/caddy/v2/cmd"
 
+	_ "github.com/caddy-dns/cloudflare"
 	_ "github.com/caddy-dns/desec"
+	_ "github.com/caddy-dns/duckdns"
 	_ "github.com/caddyserver/caddy/v2/modules/standard"
 )
 

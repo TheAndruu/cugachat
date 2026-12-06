@@ -8,7 +8,8 @@ img="$1"
 name="searxng-smoke-$$"
 trap 'docker rm -f "$name" >/dev/null 2>&1 || true' EXIT
 # Same restrictions as deploy/compose.yml, so permission problems show up here.
-docker run -d --name "$name" -p 127.0.0.1:18888:8080 -e SEARXNG_SECRET="$(openssl rand -hex 32)" \
+# No SEARXNG_SECRET, as compose.yml leaves it unset: the image must make its own.
+docker run -d --name "$name" -p 127.0.0.1:18888:8080 \
   --tmpfs /etc/searxng:mode=1777 --security-opt no-new-privileges:true \
   --cap-drop ALL --cap-add CHOWN --cap-add SETGID --cap-add SETUID "$img" >/dev/null
 for _ in $(seq 1 30); do

@@ -8,5 +8,7 @@ FROM docker.io/searxng/searxng:latest@sha256:a20a461d9fc6b6ac3715291d8aa2b180ba0
 # there would stay frozen at the first version ever deployed.
 COPY --chown=searxng:searxng settings.yml /usr/local/searxng/cougarchat-settings.yml
 ENV SEARXNG_SETTINGS_PATH=/usr/local/searxng/cougarchat-settings.yml
+COPY --chmod=755 entrypoint.sh /usr/local/searxng/cougarchat-entrypoint.sh
+ENTRYPOINT ["/usr/local/searxng/cougarchat-entrypoint.sh"]
 HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
   CMD wget -q -O /dev/null http://127.0.0.1:8080/healthz || exit 1
