@@ -6,7 +6,7 @@ It's like ChatGPT or Chatbox, but:
 
 - **Nothing is exposed to the internet.** No ports are opened on your router, so there's nothing for outsiders to find or attack. Only devices on your Wi-Fi can reach it.
 - **You own your data.** Accounts, chats and files are stored on your machine, not in someone else's cloud. There's no telemetry, analytics or tracking.
-- **You choose the AI models.** You use your own [DeepInfra](https://deepinfra.com) API key and pay only for what you use. Only models that promise *zero data retention* (they don't keep your prompts) can be turned on.
+- **You choose the AI models.** You use your own [DeepInfra](https://deepinfra.com) API key and pay only for what you use. Only models that promise *zero data retention* can be turned on: your prompts aren't stored, and they aren't used to train future AI models.
 
 ## Features
 
@@ -19,7 +19,28 @@ It's like ChatGPT or Chatbox, but:
 - **Long chats just work:** when a chat gets too long for a model, older messages are summarized automatically.
 - **Costs at a glance:** usage and cost per person and per model.
 - **Works like an app on phones** (with HTTPS), with light and dark mode.
-- **Nightly backups and automatic updates.**
+- **Keeps itself up to date.** It's meant to run around the clock, so it can update itself every night (one command turns this on; see [Updates](#updates)), picking up security fixes for itself and everything it's built on. Each update is tested and scanned for known vulnerabilities before it's released, and if anything goes wrong after updating, it goes back to the previous version on its own.
+- **Nightly backups.**
+
+## Why CougarChat?
+
+Giving everyone in our house their own AI chat subscription would cost around $100 a month. Those services also tend to come with a big tech company keeping our chat history, possibly profiling it for advertising. And anything personal typed into a chat, like a phone number, an address, or a password or API key pasted by accident, could end up in the training data of some future AI model.
+
+I wanted a chat where:
+
+- **my chats follow me** across my phone, tablet and computer;
+- **no company collects or profiles** my chat history;
+- **nothing I type is used for training**, so my address or phone number won't turn up in the next AI model;
+- **everyone in the family has their own account**, without a paid subscription each;
+- **I pick the models**, so the family members who don't know the difference (like my wife) don't have to;
+- **I bring my own API key** and pay only for what we actually use;
+- **web search is built in** for up-to-date answers, without another paid service;
+- **it keeps itself up to date** with security fixes, since it's always running and I don't want to babysit it;
+- **other providers can be added later**, like [Ollama](https://ollama.com) for fully local AI with no outside company involved at all, or [OpenRouter](https://openrouter.ai).
+
+The answer was to host it myself: one server on the home network that keeps everyone's history in one place, without putting it on the internet. A private search engine (SearXNG) is built in for web search. [Tailscale](docs/tailscale.md) covers using it away from home.
+
+Why HTTPS? Browsers only allow some features, like installing a site as an app on a phone or using the microphone, on secure (HTTPS) sites. I also didn't want to install Tailscale on every device at home, since some never leave the house. HTTPS through Caddy gives the best of both: devices at home just work, and Tailscale is there for the ones that travel.
 
 ## How it fits together
 
@@ -85,6 +106,8 @@ Your settings live in `.env`, which you can edit any time (then run `docker comp
 - On iPhone and Android you can add it to your home screen, and it opens like a regular app.
 - You get a friendly address like `https://chat.example.com` instead of an IP address and port.
 - It stays local. The certificate is issued without opening anything to the internet, so the server is still only reachable on your Wi-Fi.
+
+There's another way to get HTTPS: keep plain HTTP and use [Tailscale](docs/tailscale.md), which gives the server its own HTTPS address. That can be simpler, as long as you're fine installing Tailscale on every device, including the ones that never leave home.
 
 ### Setting up HTTPS
 
