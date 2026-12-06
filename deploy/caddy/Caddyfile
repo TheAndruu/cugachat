@@ -39,6 +39,11 @@ http:// {
 	tls {
 		import /etc/caddy/dns/{$DNS_PROVIDER:desec}.caddy
 		dns_challenge_override_domain {$ACME_CHALLENGE_DOMAIN}
+		# Look up the challenge zone with public DNS rather than the system's.
+		# Some home routers answer SERVFAIL for names in DNSSEC-signed zones
+		# (deSEC's are), which stops Caddy before it writes the TXT record.
+		# Only challenge names are looked up here.
+		resolvers 1.1.1.1 9.9.9.9
 	}
 
 	header {
