@@ -222,9 +222,6 @@
   </div>
 
   <div class="safe-bottom border-t border-line p-2">
-    <a href="/trash" use:link onclick={close} class="flex items-center gap-3 rounded-lg px-3 py-2 text-sm hover:bg-surface-2">
-      <Icon name="trash" size={18} class="text-muted" /> Trash
-    </a>
     {#if app.isAdmin}
       <a href="/admin" use:link onclick={close} class="flex items-center gap-3 rounded-lg px-3 py-2 text-sm hover:bg-surface-2">
         <Icon name="shield" size={18} class="text-muted" /> Admin
@@ -234,6 +231,9 @@
       <Icon name="settings" size={18} class="text-muted" />
       <span class="flex-1">Settings</span>
       <span class="truncate text-xs text-muted">{app.user?.display_name || app.user?.username}</span>
+    </a>
+    <a href="/trash" use:link onclick={close} class="flex items-center gap-3 rounded-lg px-3 py-2 text-sm hover:bg-surface-2">
+      <Icon name="trash" size={18} class="text-muted" /> Trash
     </a>
   </div>
 </nav>
