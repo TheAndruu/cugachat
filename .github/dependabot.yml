@@ -21,6 +21,12 @@ updates:
     schedule: { interval: weekly, day: monday, time: "05:00", timezone: America/New_York }
     groups:
       base-images: { patterns: ["*"] }
+    # Node only builds the web files. Stay on long-term support (even-numbered)
+    # releases; odd-numbered ones stop getting fixes after about 8 months.
+    # When moving to a new LTS, also change node-version in ci.yml.
+    ignore:
+      - dependency-name: node
+        versions: ["25.x", "27.x", "29.x", "31.x"]
 
   - package-ecosystem: docker # SearXNG: rolling releases, engines break when sites change
     directory: /deploy/searxng
