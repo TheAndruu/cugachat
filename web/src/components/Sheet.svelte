@@ -4,9 +4,9 @@
 
   // A bottom sheet on phones, a centered dialog on larger screens.
   let { open = $bindable(false), title = '', children }: { open: boolean; title?: string; children: Snippet } = $props();
-
   // Render at the end of <body>: a parent with backdrop-filter or transform
-  // (like the blurred chat header) would otherwise trap position: fixed.
+  // would otherwise trap position: fixed.
+  // (e.g. one with backdrop-filter) would otherwise trap position: fixed.
   function portal(node: HTMLElement) {
     document.body.appendChild(node);
     return { destroy: () => node.remove() };

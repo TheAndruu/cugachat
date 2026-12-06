@@ -344,3 +344,15 @@ mark {
 .safe-top {
   padding-top: env(safe-area-inset-top);
 }
+/* Solid strip behind the iOS status bar. iOS 26 standalone web apps blur
+   the top edge unless a fixed, opaque element sits there; without it the
+   blur spills onto the chat header. Below the drawer (z-40), sheets and toasts. */
+body::before {
+  content: '';
+  position: fixed;
+  inset: 0 0 auto 0;
+  height: env(safe-area-inset-top);
+  background: var(--bg);
+  z-index: 35;
+  pointer-events: none;
+}

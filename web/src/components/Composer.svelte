@@ -198,7 +198,7 @@
       </button>
       {#if webAvailable}
         <button
-          class="flex h-9 items-center gap-1.5 rounded-full px-3 text-sm transition-colors {webOn
+          class="flex h-9 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full px-3 text-sm transition-colors {webOn
             ? 'bg-accent-soft text-accent'
             : 'text-muted hover:bg-surface-2'}"
           onclick={() => (webOn = !webOn)}
@@ -211,13 +211,13 @@
       {/if}
       {#if reasoning}
         <label
-          class="relative flex h-9 items-center gap-1.5 rounded-full px-3 text-sm transition-colors {shownEffort !== lowest
+          class="relative flex h-9 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full px-3 text-sm transition-colors {shownEffort !== lowest
             ? 'bg-accent-soft text-accent'
             : 'text-muted hover:bg-surface-2'}"
           title="How much the model thinks before answering"
         >
           <Icon name="brain" size={17} />
-          <span>Think: {effortLabels[shownEffort]}</span>
+          <span>{effortLabels[shownEffort]}</span>
           <select
             class="absolute inset-0 cursor-pointer opacity-0"
             aria-label="Reasoning effort"

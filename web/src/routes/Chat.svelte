@@ -354,7 +354,7 @@
       <p class="text-xs text-muted">Images, PDFs and text files</p>
     </div>
   {/if}
-  <header class="safe-top flex shrink-0 items-center gap-1 border-b border-line bg-bg/90 px-2 py-1.5 backdrop-blur md:border-transparent">
+  <header class="safe-top flex shrink-0 items-center gap-1 border-b border-line bg-bg px-2 py-1.5 md:border-transparent">
     <button class="icon-btn md:hidden" onclick={() => (app.sidebarOpen = true)} aria-label="Open menu"><Icon name="menu" /></button>
     <div class="flex min-w-0 flex-1 justify-center md:justify-start">
       {#if app.models.length}
