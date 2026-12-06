@@ -1,8 +1,9 @@
 <script lang="ts">
+  import ContextMeter from './ContextMeter.svelte';
   import Icon from './Icon.svelte';
   import { api } from '../lib/api';
   import { app } from '../lib/app.svelte';
-  import type { Attachment, ReasoningEffort, ReasoningMode } from '../lib/types';
+  import type { Attachment, ContextEstimate, ReasoningEffort, ReasoningMode } from '../lib/types';
   import { isTouch, prepareImage } from '../lib/util';
 
   let {
@@ -13,6 +14,7 @@
     effort = $bindable(''),
     onEffort,
     supportsVision,
+    context = null,
     disabled = false,
     onSend,
     onStop,
@@ -24,6 +26,7 @@
     effort?: ReasoningEffort;
     onEffort?: (e: ReasoningEffort) => void;
     supportsVision: boolean;
+    context?: ContextEstimate | null;
     disabled?: boolean;
     onSend: (content: string, attachments: Attachment[]) => Promise<boolean>;
     onStop: () => void;
@@ -46,6 +49,11 @@
   const uploading = $derived(pending.some((p) => p.uploading));
   const canSend = $derived(!busy && !disabled && !uploading && (text.trim() !== '' || pending.some((p) => p.att)));
   const hasImage = $derived(pending.some((p) => p.att?.kind === 'image'));
+  // Rough size of what's being typed, same rule as the server (≈4 chars/token).
+  // Images count before they finish uploading; files once their text is known.
+  const inputTokens = $derived(
+    (text.trim() ? Math.ceil(text.length / 4) : 0) + pending.reduce((n, p) => n + (p.att?.tokens ?? (p.preview ? 1000 : 0)), 0),
+  );
   // Unset, or "Off" on a model that can't stop reasoning, means the model's
   // lowest setting; the server applies the same rule.
   const lowest = $derived<ReasoningEffort>(reasoning === 'toggle' ? 'none' : 'low');
@@ -58,7 +66,7 @@
     textarea.style.height = Math.min(textarea.scrollHeight, window.innerHeight * 0.4) + 'px';
   }
 
-  async function addFiles(files: FileList | File[]) {
+  export async function addFiles(files: FileList | File[]) {
     for (const original of Array.from(files).slice(0, 10)) {
       const key = ++keySeq;
       const isImage = original.type.startsWith('image/');
@@ -110,7 +118,14 @@
   }
 
   function onPaste(e: ClipboardEvent) {
-    const files = Array.from(e.clipboardData?.files ?? []);
+    // Pasted screenshots and copied images or files become attachments.
+    let files = Array.from(e.clipboardData?.files ?? []);
+    if (!files.length) {
+      files = Array.from(e.clipboardData?.items ?? [])
+        .filter((i) => i.kind === 'file')
+        .map((i) => i.getAsFile())
+        .filter((f): f is File => !!f);
+    }
     if (files.length) {
       e.preventDefault();
       addFiles(files);
@@ -221,6 +236,7 @@
         </label>
       {/if}
       <div class="flex-1"></div>
+      <ContextMeter estimate={context} input={inputTokens} />
       {#if busy}
         <button class="flex size-9 items-center justify-center rounded-full bg-text text-bg" onclick={onStop} aria-label="Stop">
           <Icon name="stop" size={16} />

@@ -187,7 +187,7 @@ func (s *Service) generate(ctx context.Context, g *Generation, p StartParams, ts
 		}
 	}
 
-	items := s.historyItems(p, history, fetched)
+	items := s.historyItems(p, history, fetched, true)
 	sums, err := s.Store.ListSummaries(ctx, p.Conv.ID)
 	if err != nil {
 		s.Log.Warn("load summaries", "conversation", p.Conv.ID, "err", err)
@@ -333,8 +333,9 @@ func (s *Service) systemPrompt(p StartParams, sys store.SystemSettings, useTools
 }
 
 // historyItems turns the conversation path into provider messages, oldest
-// first. Fitting them into the context window is fitContext's job.
-func (s *Service) historyItems(p StartParams, history []*store.Message, fetched []string) []histMsg {
+// first. Fitting them into the context window is fitContext's job. Without
+// loadImages, images are left as empty placeholders (enough for estimates).
+func (s *Service) historyItems(p StartParams, history []*store.Message, fetched []string, loadImages bool) []histMsg {
 	userTurnsFromEnd := 0
 	var out []histMsg
 	for i := len(history) - 1; i >= 0; i-- {
@@ -351,7 +352,7 @@ func (s *Service) historyItems(p StartParams, history []*store.Message, fetched 
 			if i == len(history)-1 && len(fetched) > 0 {
 				text += "\n\n" + strings.Join(fetched, "\n\n")
 			}
-			out = append(out, histMsg{m, s.userMessage(m, text, p.Model.SupportsVision && userTurnsFromEnd <= imageTurns)})
+			out = append(out, histMsg{m, s.userMessage(m, text, p.Model.SupportsVision && userTurnsFromEnd <= imageTurns, loadImages)})
 		}
 	}
 	// Reverse to chronological order.
@@ -361,7 +362,7 @@ func (s *Service) historyItems(p StartParams, history []*store.Message, fetched 
 	return out
 }
 
-func (s *Service) userMessage(m *store.Message, text string, withImages bool) provider.Message {
+func (s *Service) userMessage(m *store.Message, text string, withImages, loadImages bool) provider.Message {
 	var files []string
 	var images []provider.Part
 	for _, a := range m.Attachments {
@@ -371,6 +372,10 @@ func (s *Service) userMessage(m *store.Message, text string, withImages bool) pr
 		case "image":
 			if !withImages {
 				files = append(files, fmt.Sprintf("[image attached: %s]", a.Filename))
+				continue
+			}
+			if !loadImages {
+				images = append(images, provider.Part{Type: "image_url"})
 				continue
 			}
 			data, err := os.ReadFile(filepath.Join(s.UploadsDir, a.Path))

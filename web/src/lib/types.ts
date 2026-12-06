@@ -86,6 +86,17 @@ export interface Attachment {
   mime: string;
   size: number;
   created_at: number;
+  /** Rough token estimate of what it adds to a request. */
+  tokens: number;
+}
+
+/** What the next reply would send to the model (GET /api/context). */
+export interface ContextEstimate {
+  tokens: number;
+  messages: number;
+  summarized: number;
+  context_length: number;
+  budget: number;
 }
 
 export type MessageStatus =

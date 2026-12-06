@@ -727,3 +727,66 @@ func TestSummaryAfterSwitchUsesPreviousModel(t *testing.T) {
 		}
 	}
 }
+
+func TestContextEstimate(t *testing.T) {
+	h := newHarness(t)
+	h.fake.models = []store.SyncedModel{{Name: "test/zdr-model", ZDR: true, ContextLength: 400}, {Name: "partner/model"}}
+	admin, modelID := h.setupAdmin()
+	type estimate struct {
+		Tokens, Messages, Summarized, ContextLength, Budget int
+	}
+	get := func(query string) (estimate, int) {
+		var e struct {
+			Tokens        int `json:"tokens"`
+			Messages      int `json:"messages"`
+			Summarized    int `json:"summarized"`
+			ContextLength int `json:"context_length"`
+			Budget        int `json:"budget"`
+		}
+		code := h.do(admin, "GET", fmt.Sprintf("/api/context?model_id=%d%s", modelID, query), nil, &e)
+		return estimate{e.Tokens, e.Messages, e.Summarized, e.ContextLength, e.Budget}, code
+	}
+
+	// A new chat: just the system prompt.
+	empty, code := get("")
+	if code != 200 || empty.Tokens <= 0 || empty.Messages != 0 || empty.ContextLength != 400 || empty.Budget != 300 {
+		t.Fatalf("new chat: %d %+v", code, empty)
+	}
+	if code := h.do(admin, "GET", "/api/context", nil, nil); code != 400 {
+		t.Fatalf("missing model_id: %d", code)
+	}
+	if _, code := get("&conversation_id=nope"); code != 404 {
+		t.Fatalf("unknown chat: %d", code)
+	}
+
+	convID := h.newChat(admin)
+	var parent *string
+	var last sendResp
+	var prev estimate
+	for i := 0; i < 8; i++ {
+		text := fmt.Sprintf("message %d: ", i) + strings.Repeat("pelicans are great birds ", 9)
+		if code := h.do(admin, "POST", "/api/conversations/"+convID+"/messages",
+			map[string]any{"content": text, "parent_id": parent, "model_id": modelID}, &last); code != 201 {
+			t.Fatalf("send %d: %d", i, code)
+		}
+		h.stream(admin, last.AssistantMessage.ID, "")
+		parent = &last.AssistantMessage.ID
+		e, code := get("&conversation_id=" + convID + "&leaf_id=" + last.AssistantMessage.ID)
+		if code != 200 {
+			t.Fatalf("estimate %d: %d", i, code)
+		}
+		if i == 0 && (e.Messages != 2 || e.Tokens <= empty.Tokens) {
+			t.Fatalf("after one turn: %+v", e)
+		}
+		if e.Summarized > 0 {
+			// Older messages now count as the summary, so the estimate drops
+			// back under the point where summarizing starts.
+			if e.Tokens >= prev.Tokens || e.Tokens > e.Budget {
+				t.Fatalf("after summary: %+v (before %+v)", e, prev)
+			}
+			return
+		}
+		prev = e
+	}
+	t.Fatal("never summarized")
+}

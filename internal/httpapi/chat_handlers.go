@@ -255,6 +255,35 @@ func (s *Server) emptyTrash(w http.ResponseWriter, r *http.Request) {
 // --- messages & generations ---
 
 // usableModel loads a model and checks it may be used under current policy.
+// contextEstimate estimates the context the next reply would send:
+// GET /api/context?model_id=1[&conversation_id=…&leaf_id=…][&web=1]
+func (s *Server) contextEstimate(w http.ResponseWriter, r *http.Request) {
+	u := auth.UserFrom(r.Context())
+	q := r.URL.Query()
+	modelID, err := strconv.ParseInt(q.Get("model_id"), 10, 64)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "model_id is required")
+		return
+	}
+	m, ok := s.usableModel(w, r, modelID)
+	if !ok {
+		return
+	}
+	var c *store.Conversation
+	if id := q.Get("conversation_id"); id != "" {
+		if c, err = s.Store.GetConversation(r.Context(), u.ID, id); err != nil {
+			s.storeError(w, r, err)
+			return
+		}
+	}
+	est, err := s.Chat.EstimateContext(r.Context(), u, c, m, q.Get("leaf_id"), q.Get("web") == "1")
+	if err != nil {
+		s.internalError(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, est)
+}
+
 func (s *Server) usableModel(w http.ResponseWriter, r *http.Request, id int64) (*store.Model, bool) {
 	sys, err := s.Store.GetSystemSettings(r.Context())
 	if err != nil {
