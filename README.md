@@ -242,4 +242,4 @@ docker compose start cugachat
 
 ---
 
-Developers: building from source, the project layout and how releases work are in [DEVELOPMENT.md](DEVELOPMENT.md). Before opening a pull request, read [CONTRIBUTING.md](CONTRIBUTING.md).
+Developers: building from source, the project layout and how releases work are in [DEVELOPMENT.md](DEVELOPMENT.md). Before opening a pull request, read [CONTRIBUTING.md](CONTRIBUTING.md). To report a security problem privately, see [SECURITY.md](SECURITY.md).
