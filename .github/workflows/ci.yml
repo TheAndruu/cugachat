@@ -66,9 +66,10 @@ jobs:
       - name: govulncheck
         run: go run golang.org/x/vuln/cmd/govulncheck@latest ./...
 
-  docker:
+  # Runs on every push and PR: servers pick these files up from the app image,
+  # so a broken one must never reach :stable.
+  deploy-files:
     runs-on: ubuntu-latest
-    if: github.event_name == 'pull_request'
     steps:
       - uses: actions/checkout@v7
       - name: Check the deploy files servers pick up from the app image
@@ -77,6 +78,12 @@ jobs:
           cd deploy
           docker compose -f compose.yml config -q
           COMPOSE_PROFILES=https COUGARCHAT_HOST=chat.example.com docker compose -f compose.yml config -q
+
+  docker:
+    runs-on: ubuntu-latest
+    if: github.event_name == 'pull_request'
+    steps:
+      - uses: actions/checkout@v7
       - uses: docker/setup-buildx-action@v4
       - name: Build app image (amd64 + arm64, not pushed)
         uses: docker/build-push-action@v7
@@ -110,7 +117,7 @@ jobs:
   # Merges made with GITHUB_TOKEN don't start release.yml; its nightly run
   # releases them.
   automerge:
-    needs: [web, go, caddy, docker]
+    needs: [web, go, caddy, deploy-files, docker]
     runs-on: ubuntu-latest
     if: github.event_name == 'pull_request' && github.event.pull_request.user.login == 'dependabot[bot]'
     permissions:
