@@ -37,6 +37,12 @@ services:
     environment:
       SEARXNG_SECRET: ${SEARXNG_SECRET:?set SEARXNG_SECRET in .env}
       SEARXNG_BASE_URL: http://searxng:8080/
+    # The entrypoint always writes a default settings.yml into /etc/searxng
+    # (ours is read from elsewhere, see deploy/searxng/Dockerfile). Without
+    # DAC_OVERRIDE, root can't write into a searxng-owned folder, so give it a
+    # world-writable scratch tmpfs instead of a Docker volume.
+    tmpfs:
+      - /etc/searxng:mode=1777
     security_opt:
       - no-new-privileges:true
     cap_drop:
