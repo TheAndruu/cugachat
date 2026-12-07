@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Combobox from '../../components/Combobox.svelte';
   import Toggle from '../../components/Toggle.svelte';
   import { api } from '../../lib/api';
   import { app } from '../../lib/app.svelte';
@@ -9,6 +10,9 @@
   let keyInput = $state('');
   let editingKey = $state(false);
   let models = $state<string[]>([]);
+  // Providers list every model (DeepInfra: ~170); put likely transcription
+  // models first.
+  const isSpeechModel = (m: string) => /whisper|asr|transcri|speech|stt|voxtral|parakeet|canary|sensevoice/i.test(m);
   let loadingModels = $state(false);
   let modelsError = $state('');
   let testing = $state(false);
@@ -71,7 +75,7 @@
       const r = await api.post<{ models: string[] }>('/api/admin/stt/models', overrides());
       models = r.models;
       if (!models.length) modelsError = 'The server listed no models. Type the model name instead.';
-      else if (s && !s.stt_model) s.stt_model = models.find((m) => /whisper/i.test(m)) ?? models[0];
+      else if (s && !s.stt_model) s.stt_model = models.find((m) => /whisper/i.test(m)) ?? models.find(isSpeechModel) ?? models[0];
     } catch (e) {
       modelsError = (e instanceof Error ? e.message : String(e)) + '. You can still type the model name.';
     } finally {
@@ -152,16 +156,20 @@
       <div>
         <label class="label" for="stt-model">Model</label>
         <div class="flex gap-2">
-          <input id="stt-model" class="input font-mono" list="stt-models" bind:value={s.stt_model} placeholder="whisper-1" />
-          <datalist id="stt-models">
-            {#each models as m}<option value={m}></option>{/each}
-          </datalist>
+          <Combobox
+            id="stt-model"
+            bind:value={s.stt_model}
+            options={models}
+            suggested={isSpeechModel}
+            suggestedLabel="Speech models"
+            placeholder="whisper-1"
+          />
           <button class="btn-outline shrink-0" onclick={loadModels} disabled={loadingModels}>
             {loadingModels ? 'Loading…' : 'Load models'}
           </button>
         </div>
         {#if modelsError}<p class="mt-1 text-xs text-danger">{modelsError}</p>
-        {:else if models.length}<p class="mt-1 text-xs text-muted">{models.length} models available. Pick one from the list.</p>{/if}
+        {:else if models.length}<p class="mt-1 text-xs text-muted">{models.length} models available{#if models.some(isSpeechModel)}, speech models first{/if}. Pick one or type a name.</p>{/if}
       </div>
 
       <div class="grid gap-3 sm:grid-cols-2">
