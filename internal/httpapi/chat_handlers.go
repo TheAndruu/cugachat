@@ -508,7 +508,9 @@ func (s *Server) streamGeneration(w http.ResponseWriter, r *http.Request) {
 		select {
 		case <-changed:
 		case <-heartbeat.C:
-			fmt.Fprint(w, ": ping\n\n")
+			// A named event (not an SSE comment) so the page can see it and
+			// reconnect when they stop. No id: it isn't part of the replay.
+			fmt.Fprint(w, "event: ping\ndata: {}\n\n")
 			if err := rc.Flush(); err != nil {
 				return
 			}

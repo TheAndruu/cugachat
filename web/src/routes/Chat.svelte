@@ -106,11 +106,20 @@
   }
 
   // --- live streams ---
+  // Replies keep generating on the server while the page is hidden. iOS
+  // suspends hidden pages and often leaves their connections looking open
+  // though nothing arrives, so the page catches up on its own: it reopens
+  // streams when it comes back, when the network returns and when they go
+  // quiet, and reloads the chat after a longer absence.
   interface Stream {
     es: EventSource;
     lastId: string;
+    lastSeen: number; // any event, including the server's 15 s ping
   }
   const streams = new Map<string, Stream>();
+  const STALL_MS = 35_000; // a bit over two missed pings
+  const REFRESH_AFTER_MS = 30_000; // away this long: reload the chat
+  let hiddenAt = 0;
 
   function msgById(mid: string) {
     return messages.find((m) => m.id === mid);
@@ -119,37 +128,45 @@
   function attach(genId: string, from = '0') {
     streams.get(genId)?.es.close();
     const es = new EventSource(`/api/generations/${genId}/stream?from=${from}`);
-    const st: Stream = { es, lastId: from };
+    const st: Stream = { es, lastId: from, lastSeen: Date.now() };
     streams.set(genId, st);
-    const track = (e: MessageEvent) => {
-      if (e.lastEventId) st.lastId = e.lastEventId;
-      return JSON.parse(e.data);
-    };
-    es.addEventListener('delta', (e) => {
+    // Handlers run only for events newer than the last one applied, so a
+    // replay after reconnecting can't add text twice.
+    const on = <T,>(type: string, fn: (data: T) => void) =>
+      es.addEventListener(type, (ev) => {
+        const e = ev as MessageEvent;
+        if (streams.get(genId) !== st) return; // replaced by a newer connection
+        st.lastSeen = Date.now();
+        // Id 0 is the saved reply of a generation that finished long ago:
+        // always applied. Events without an id (pings) report the last one.
+        const n = Number(e.lastEventId);
+        if (n > 0 && type !== 'ping') {
+          if (n <= Number(st.lastId)) return;
+          st.lastId = e.lastEventId;
+        }
+        fn(JSON.parse(e.data) as T);
+      });
+    on('ping', () => {});
+    on<string>('delta', (d) => {
       const m = msgById(genId);
-      const d = track(e as MessageEvent) as string;
       if (m) m.content += d;
       if (stick) scrollToBottom();
     });
-    es.addEventListener('reasoning', (e) => {
+    on<string>('reasoning', (d) => {
       const m = msgById(genId);
-      const d = track(e as MessageEvent) as string;
       if (m) m.reasoning = (m.reasoning || '') + d;
     });
-    es.addEventListener('tool', (e) => {
+    on<ToolStep[]>('tool', (steps) => {
       const m = msgById(genId);
-      const steps = track(e as MessageEvent) as ToolStep[];
       if (m) m.tool_steps = steps;
     });
-    es.addEventListener('title', (e) => {
-      const title = track(e as MessageEvent) as string;
+    on<string>('title', (title) => {
       if (conv && !conv.title) {
         conv.title = title;
         app.upsertConversation({ ...conv });
       }
     });
-    es.addEventListener('done', (e) => {
-      const final = track(e as MessageEvent) as Message;
+    on<Message>('done', (final) => {
       es.close();
       streams.delete(genId);
       const i = messages.findIndex((m) => m.id === genId);
@@ -182,17 +199,84 @@
     streams.clear();
   }
 
-  function onVisible() {
-    if (document.visibilityState !== 'visible') return;
+  // Reopen every unfinished reply from its last event, whatever state its
+  // connection claims to be in; the server replays what was missed, or
+  // sends the saved reply if it finished meanwhile.
+  function resume() {
     for (const m of messages) {
-      if (m.status !== 'streaming') continue;
-      const s = streams.get(m.id);
-      if (!s || s.es.readyState === EventSource.CLOSED) attach(m.id, s?.lastId ?? '0');
+      if (m.status === 'streaming') attach(m.id, streams.get(m.id)?.lastId ?? '0');
     }
   }
-  document.addEventListener('visibilitychange', onVisible);
+
+  // Reload the open chat in place: replies that finished while away, and
+  // messages sent from another device. Keeps the branch being viewed,
+  // following it to any newer replies.
+  async function refresh() {
+    const target = conv?.id;
+    if (!target || loading) return resume();
+    try {
+      const d = await api.get<{ conversation: Conversation; messages: Message[]; summaries: Summary[]; active_generations: string[] }>(
+        `/api/conversations/${target}`,
+      );
+      if (conv?.id !== target) return; // navigated away meanwhile
+      closeStreams();
+      const leaf = leafId;
+      conv = d.conversation;
+      messages = d.messages;
+      summaries = d.summaries ?? [];
+      leafId = leaf && msgById(leaf) ? deepestLeaf(messages, leaf) : d.conversation.current_leaf_id || defaultLeaf(messages);
+      for (const g of d.active_generations) {
+        const m = msgById(g);
+        if (m) {
+          m.content = '';
+          m.reasoning = '';
+          m.tool_steps = [];
+          attach(g, '0');
+        }
+      }
+      if (stick) scrollToBottom();
+    } catch {
+      resume(); // offline or similar: at least reconnect what's streaming
+    }
+  }
+
+  function catchUp(away: number) {
+    app.refreshConversations().catch(() => {});
+    if (away >= REFRESH_AFTER_MS) refresh();
+    else resume();
+  }
+
+  function onVisibility() {
+    if (document.visibilityState === 'hidden') {
+      hiddenAt = Date.now();
+      return;
+    }
+    const away = hiddenAt ? Date.now() - hiddenAt : 0;
+    hiddenAt = 0;
+    catchUp(away);
+  }
+  // Restored from the back/forward cache: treat as a long absence.
+  const onPageShow = (e: PageTransitionEvent) => e.persisted && catchUp(REFRESH_AFTER_MS);
+  const onOnline = () => catchUp(0);
+
+  // Streams that go quiet while the page is visible (a Wi-Fi to cellular
+  // switch, a proxy dropping the connection) are reopened.
+  const watchdog = setInterval(() => {
+    if (document.visibilityState !== 'visible') return;
+    const now = Date.now();
+    for (const [genId, st] of streams) {
+      if (now - st.lastSeen > STALL_MS && msgById(genId)?.status === 'streaming') attach(genId, st.lastId);
+    }
+  }, 10_000);
+
+  document.addEventListener('visibilitychange', onVisibility);
+  window.addEventListener('pageshow', onPageShow);
+  window.addEventListener('online', onOnline);
   onDestroy(() => {
-    document.removeEventListener('visibilitychange', onVisible);
+    document.removeEventListener('visibilitychange', onVisibility);
+    window.removeEventListener('pageshow', onPageShow);
+    window.removeEventListener('online', onOnline);
+    clearInterval(watchdog);
     closeStreams();
   });
 
