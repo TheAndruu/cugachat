@@ -78,8 +78,24 @@ body {
   -webkit-tap-highlight-color: transparent;
   overscroll-behavior-y: none;
 }
+/* The app shell is a fixed, opaque, full-width box. iOS 26+ home-screen
+   web apps blur the top edge (status bar plus ~40pt) unless WebKit finds,
+   walking up from the element at the top centre, a position: fixed or
+   sticky box that is opaque and at least 90% of the viewport wide. The
+   headers are static, and on iPad the chat header sits beside the sidebar,
+   so neither qualifies; the shell does on every page and layout. Must stay
+   a real element (pseudo-elements don't count), keep an opaque background
+   (no backdrop-filter, no transparency) and no negative z-index. Being
+   fixed, it doesn't make the page scroll, so it scrolls itself: auth pages
+   (min-h-full) can be taller than the screen. */
 #app {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
   height: 100dvh;
+  overflow-y: auto;
+  background: var(--bg);
 }
 
 @utility btn {
@@ -343,16 +359,4 @@ mark {
 }
 .safe-top {
   padding-top: env(safe-area-inset-top);
-}
-/* Solid strip behind the iOS status bar. iOS 26 standalone web apps blur
-   the top edge unless a fixed, opaque element sits there; without it the
-   blur spills onto the chat header. Below the drawer (z-40), sheets and toasts. */
-body::before {
-  content: '';
-  position: fixed;
-  inset: 0 0 auto 0;
-  height: env(safe-area-inset-top);
-  background: var(--bg);
-  z-index: 35;
-  pointer-events: none;
 }
