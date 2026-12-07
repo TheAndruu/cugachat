@@ -383,14 +383,15 @@
         </label>
       {/if}
       <div class="flex-1"></div>
-      <ContextMeter estimate={context} input={inputTokens} />
+      <!-- Too wide for a phone's composer row; tablets and desktops show it. -->
+      <div class="hidden md:block"><ContextMeter estimate={context} input={inputTokens} /></div>
       {#if busy}
-        <button class="flex size-9 items-center justify-center rounded-full bg-text text-bg" onclick={onStop} aria-label="Stop">
+        <button class="flex size-9 shrink-0 items-center justify-center rounded-full bg-text text-bg" onclick={onStop} aria-label="Stop">
           <Icon name="stop" size={16} />
         </button>
       {:else}
         <button
-          class="flex size-9 items-center justify-center rounded-full bg-accent text-accent-fg transition-opacity disabled:opacity-30"
+          class="flex size-9 shrink-0 items-center justify-center rounded-full bg-accent text-accent-fg transition-opacity disabled:opacity-30"
           onclick={send}
           disabled={!canSend}
           aria-label="Send"
