@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"cugachat/internal/store"
+	"cugachat/internal/stt"
 )
 
 // fakeSTT is an OpenAI-compatible speech server that wants key "stt-key-5678".
@@ -149,20 +150,28 @@ func TestSpeechToText(t *testing.T) {
 	}
 
 	// A user records; the server forwards with the saved key.
-	code, out := h.uploadAudio(admin, []byte("webm-bytes"))
+	recording := []byte("webm-bytes" + strings.Repeat(".", stt.MinAudioBytes))
+	code, out := h.uploadAudio(admin, recording)
 	if code != 200 || out["text"] != "hello from the fake" {
 		t.Fatalf("transcribe: %d %+v", code, out)
 	}
-	if got := fake.files[len(fake.files)-1]; string(got) != "webm-bytes" {
-		t.Fatalf("forwarded %q", got)
+	if got := fake.files[len(fake.files)-1]; string(got) != string(recording) {
+		t.Fatalf("forwarded %d bytes", len(got))
 	}
-	if code, _ := h.uploadAudio(admin, nil); code != 400 {
-		t.Fatalf("empty recording: %d", code)
+	// Empty and near-empty recordings (a tap stopped at once) aren't forwarded.
+	sent := len(fake.files)
+	for _, b := range [][]byte{nil, []byte("\x1aE\xdf\xa3\x01")} {
+		if code, out := h.uploadAudio(admin, b); code != 400 || !strings.Contains(out["error"], "too short") {
+			t.Fatalf("tiny recording (%d bytes): %d %+v", len(b), code, out)
+		}
+	}
+	if len(fake.files) != sent {
+		t.Fatal("tiny recording was forwarded")
 	}
 
 	// Upstream errors come back readable.
 	h.do(admin, "DELETE", "/api/admin/stt/key", nil, nil)
-	code, out = h.uploadAudio(admin, []byte("x"))
+	code, out = h.uploadAudio(admin, recording)
 	if code != 502 || !strings.Contains(out["error"], "Invalid API key") {
 		t.Fatalf("upstream error: %d %+v", code, out)
 	}

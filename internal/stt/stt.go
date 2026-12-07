@@ -23,6 +23,12 @@ import (
 // MaxAudioBytes matches OpenAI's upload limit for transcriptions.
 const MaxAudioBytes = 25 << 20
 
+// MinAudioBytes is the smallest upload worth sending. A tap stopped before
+// any audio was captured still yields a few header bytes (iOS Safari sends
+// 5), which providers answer with an opaque error; a one-word reply is
+// several KB.
+const MinAudioBytes = 1024
+
 // Sample is a short spoken clip ("Hello from CugaChat") for the admin's Test button.
 //
 //go:embed sample.wav

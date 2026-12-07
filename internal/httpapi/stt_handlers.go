@@ -93,8 +93,8 @@ func (s *Server) transcribe(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusRequestEntityTooLarge, "recording is too long (max 25 MB)")
 		return
 	}
-	if len(audio) == 0 {
-		writeError(w, http.StatusBadRequest, "the recording is empty")
+	if len(audio) < stt.MinAudioBytes {
+		writeError(w, http.StatusBadRequest, "the recording is too short: hold on a moment longer after tapping the mic")
 		return
 	}
 	key, err := s.sttKey(r.Context())

@@ -142,6 +142,9 @@
 
   let recState = $state<'idle' | 'recording' | 'transcribing'>('idle');
   let elapsed = $state(0);
+  // Below these a recording holds no speech; the server refuses under 1 KB too.
+  const MIN_RECORDING_MS = 500;
+  const MIN_RECORDING_BYTES = 1024;
   let recorder: MediaRecorder | null = null;
   let stream: MediaStream | null = null;
   let chunks: Blob[] = [];
@@ -180,16 +183,24 @@
     recorder.onstop = () => {
       const type = recorder?.mimeType || mimeType || 'audio/webm';
       releaseMic();
-      if (cancelled || !chunks.length) {
+      const blob = new Blob(chunks, { type });
+      if (cancelled || !blob.size) {
         recState = 'idle';
         return;
       }
-      transcribe(new Blob(chunks, { type }));
+      // A tap stopped at once still yields a few header bytes (iOS sends 5),
+      // which speech servers reject with an unhelpful error.
+      if (blob.size < MIN_RECORDING_BYTES || Date.now() - started < MIN_RECORDING_MS) {
+        recState = 'idle';
+        app.toast('Too short. Hold on a moment longer after tapping the mic.');
+        return;
+      }
+      transcribe(blob);
     };
+    const started = Date.now();
     recorder.start(1000);
     recState = 'recording';
     elapsed = 0;
-    const started = Date.now();
     timer = setInterval(() => {
       elapsed = (Date.now() - started) / 1000;
       if (elapsed >= sttMaxSeconds) stopRecording();
