@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { filenameFor, formatSeconds, pickMimeType } from './recorder';
+import { filenameFor, formatSeconds, micBlockedMessage, pickMimeType } from './recorder';
 
 describe('pickMimeType', () => {
   it('prefers WebM/Opus', () => {
@@ -26,5 +26,12 @@ describe('formatSeconds', () => {
   it('formats m:ss', () => {
     expect(formatSeconds(0)).toBe('0:00');
     expect(formatSeconds(65.4)).toBe('1:05');
+  });
+});
+
+describe('micBlockedMessage', () => {
+  it('tells an installed app to reopen, a browser tab to check settings', () => {
+    expect(micBlockedMessage(true)).toMatch(/reopen the app/);
+    expect(micBlockedMessage(false)).toMatch(/browser settings/);
   });
 });

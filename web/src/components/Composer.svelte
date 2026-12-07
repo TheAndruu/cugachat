@@ -5,7 +5,7 @@
   import { app } from '../lib/app.svelte';
   import type { Attachment, ContextEstimate, ReasoningEffort, ReasoningMode } from '../lib/types';
   import { isTouch, prepareImage } from '../lib/util';
-  import { filenameFor, formatSeconds, pickMimeType } from '../lib/recorder';
+  import { filenameFor, formatSeconds, isInstalledApp, micBlockedMessage, pickMimeType } from '../lib/recorder';
   import { onDestroy } from 'svelte';
 
   let {
@@ -172,7 +172,7 @@
       stream = await navigator.mediaDevices.getUserMedia({ audio: true });
     } catch (e) {
       const denied = e instanceof DOMException && (e.name === 'NotAllowedError' || e.name === 'SecurityError');
-      app.toast(denied ? 'Microphone access was blocked. Allow it in your browser settings.' : 'No microphone found.', 'error');
+      app.toast(denied ? micBlockedMessage(isInstalledApp()) : 'No microphone found.', 'error');
       return;
     }
     const mimeType = pickMimeType((t) => MediaRecorder.isTypeSupported(t));

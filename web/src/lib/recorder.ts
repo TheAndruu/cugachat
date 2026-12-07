@@ -35,6 +35,25 @@ export function canRecord(): boolean {
   );
 }
 
+// Running as an installed (home-screen) app rather than in a browser tab.
+// iOS sets navigator.standalone; others report display-mode.
+export function isInstalledApp(): boolean {
+  if (typeof window === 'undefined') return false;
+  return (
+    (navigator as Navigator & { standalone?: boolean }).standalone === true ||
+    window.matchMedia?.('(display-mode: standalone)').matches === true
+  );
+}
+
+// What to tell someone whose microphone permission was refused. An
+// installed app has no browser settings page to point to, and iOS forgets
+// the choice when the app closes, so reopening it asks again.
+export function micBlockedMessage(installed: boolean): string {
+  return installed
+    ? 'Microphone access was blocked. Close and reopen the app to be asked again.'
+    : 'Microphone access was blocked. Allow it in your browser settings.';
+}
+
 export function formatSeconds(s: number): string {
   const m = Math.floor(s / 60);
   return `${m}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
