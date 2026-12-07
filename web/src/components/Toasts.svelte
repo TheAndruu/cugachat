@@ -3,12 +3,17 @@
 </script>
 
 <!-- The live region stays mounted (screen readers only announce changes to
-     one that already exists) but is empty and unpositioned when idle; the
-     fixed overlay exists only while toasts show, so nothing transparent sits
-     on the top edge that iOS checks for its status-bar blur (see #app). -->
+     one that already exists) but is empty and unpositioned when idle.
+     The overlay starts below the status bar, never at top: 0. iOS takes the
+     status-bar colour from whatever fixed box covers the top edge (see #app)
+     and keeps it until the page scrolls, so a toast there turned the bar red
+     and left it red after the toast went away. -->
 <div aria-live="polite">
   {#if app.toasts.length}
-    <div class="pointer-events-none fixed inset-x-0 top-0 z-[60] flex flex-col items-center gap-2 p-3 safe-top">
+    <div
+      class="pointer-events-none fixed inset-x-0 z-[60] flex flex-col items-center gap-2 px-3"
+      style="top: calc(env(safe-area-inset-top) + 0.75rem)"
+    >
       {#each app.toasts as t (t.id)}
         <div
           class="pointer-events-auto max-w-md rounded-xl px-4 py-2.5 text-sm shadow-lg {t.kind === 'error'
