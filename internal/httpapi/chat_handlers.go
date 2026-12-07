@@ -489,7 +489,7 @@ func (s *Server) streamGeneration(w http.ResponseWriter, r *http.Request) {
 	// Tell EventSource to retry quickly after a dropped connection.
 	fmt.Fprint(w, "retry: 1500\n\n")
 	_ = rc.Flush()
-	heartbeat := time.NewTicker(15 * time.Second)
+	heartbeat := time.NewTicker(sseHeartbeat)
 	defer heartbeat.Stop()
 	for {
 		evs, done, changed := g.Since(from)
@@ -519,6 +519,11 @@ func (s *Server) streamGeneration(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 }
+
+// sseHeartbeat is how often a quiet stream sends a ping. The page reconnects
+// after about two missed pings (see Chat.svelte). A variable so tests can
+// shorten it.
+var sseHeartbeat = 15 * time.Second
 
 func writeSSE(w io.Writer, id int, e chat.Event) {
 	b, _ := json.Marshal(e.Data)

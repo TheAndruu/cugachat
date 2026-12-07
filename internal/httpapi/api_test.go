@@ -16,6 +16,7 @@ import (
 	"net/http/cookiejar"
 	"net/http/httptest"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -415,6 +416,58 @@ func TestToolLimitForcesAnswer(t *testing.T) {
 			t.Fatalf("limit not in system prompt: %q", sp)
 		}
 	}
+}
+
+// A quiet stream sends a named "ping" event (not an SSE comment, which pages
+// can't see) and without an id, so it doesn't move the replay position.
+func TestStreamHeartbeat(t *testing.T) {
+	old := sseHeartbeat
+	sseHeartbeat = 20 * time.Millisecond
+	t.Cleanup(func() { sseHeartbeat = old })
+
+	h := newHarness(t)
+	admin, modelID := h.setupAdmin()
+	convID := h.newChat(admin)
+	var sent sendResp
+	h.do(admin, "POST", "/api/conversations/"+convID+"/messages",
+		map[string]any{"content": "slow please", "parent_id": nil, "model_id": modelID}, &sent)
+	defer h.do(admin, "POST", "/api/generations/"+sent.AssistantMessage.ID+"/stop", nil, nil)
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	req, _ := http.NewRequestWithContext(ctx, "GET", h.srv.URL+"/api/generations/"+sent.AssistantMessage.ID+"/stream", nil)
+	resp, err := admin.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	var block []string
+	sc := bufio.NewScanner(resp.Body)
+	for sc.Scan() {
+		line := sc.Text()
+		if line != "" {
+			block = append(block, line)
+			continue
+		}
+		if slices.Contains(block, "event: ping") {
+			for _, l := range block {
+				if strings.HasPrefix(l, "id:") {
+					t.Fatalf("ping carries an id: %q", block)
+				}
+			}
+			if !slices.Contains(block, "data: {}") {
+				t.Fatalf("ping block: %q", block)
+			}
+			return
+		}
+		for _, l := range block {
+			if strings.HasPrefix(l, ": ping") {
+				t.Fatalf("heartbeat sent as an SSE comment: %q", block)
+			}
+		}
+		block = nil
+	}
+	t.Fatalf("no ping event before the stream ended: %v", sc.Err())
 }
 
 func TestStopAndIsolation(t *testing.T) {

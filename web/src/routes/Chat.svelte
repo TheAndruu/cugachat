@@ -120,6 +120,11 @@
   const STALL_MS = 35_000; // a bit over two missed pings
   const REFRESH_AFTER_MS = 30_000; // away this long: reload the chat
   let hiddenAt = 0;
+  let offlineAt = 0;
+  // Bumped when this page starts a send or regenerate, so a refresh that
+  // was already in flight doesn't overwrite the new messages with its
+  // older snapshot.
+  let localSeq = 0;
 
   function msgById(mid: string) {
     return messages.find((m) => m.id === mid);
@@ -130,8 +135,10 @@
     const es = new EventSource(`/api/generations/${genId}/stream?from=${from}`);
     const st: Stream = { es, lastId: from, lastSeen: Date.now() };
     streams.set(genId, st);
-    // Handlers run only for events newer than the last one applied, so a
-    // replay after reconnecting can't add text twice.
+    // Skip events at or below the last id applied. The server's replay
+    // starts after `from`, so this is a safety net for overlapping
+    // connections, not the main guard; callers that replay from 0 clear the
+    // message first (load, refresh, resume).
     const on = <T,>(type: string, fn: (data: T) => void) =>
       es.addEventListener(type, (ev) => {
         const e = ev as MessageEvent;
@@ -199,12 +206,21 @@
     streams.clear();
   }
 
-  // Reopen every unfinished reply from its last event, whatever state its
-  // connection claims to be in; the server replays what was missed, or
-  // sends the saved reply if it finished meanwhile.
+  // Reopen every unfinished reply from its last event. Deliberately done
+  // even when the connection reports itself open: iOS leaves suspended
+  // connections looking open though nothing will arrive. The server replays
+  // what was missed, or sends the saved reply if it finished meanwhile.
   function resume() {
     for (const m of messages) {
-      if (m.status === 'streaming') attach(m.id, streams.get(m.id)?.lastId ?? '0');
+      if (m.status !== 'streaming') continue;
+      const s = streams.get(m.id);
+      if (!s) {
+        // No position to resume from: replay it all over a clean slate.
+        m.content = '';
+        m.reasoning = '';
+        m.tool_steps = [];
+      }
+      attach(m.id, s?.lastId ?? '0');
     }
   }
 
@@ -214,13 +230,19 @@
   async function refresh() {
     const target = conv?.id;
     if (!target || loading) return resume();
+    const seq = localSeq;
     try {
       const d = await api.get<{ conversation: Conversation; messages: Message[]; summaries: Summary[]; active_generations: string[] }>(
         `/api/conversations/${target}`,
       );
       if (conv?.id !== target) return; // navigated away meanwhile
+      if (localSeq !== seq) return resume(); // a send started meanwhile; this snapshot is older
       closeStreams();
       const leaf = leafId;
+      // Adopt model and effort only if they changed on the server (another
+      // device); otherwise keep a choice made here that isn't sent yet.
+      if (conv && d.conversation.model_id !== conv.model_id) modelId = app.pickModel(d.conversation.model_id);
+      if (conv && d.conversation.reasoning_effort !== conv.reasoning_effort) effort = d.conversation.reasoning_effort;
       conv = d.conversation;
       messages = d.messages;
       summaries = d.summaries ?? [];
@@ -235,8 +257,15 @@
         }
       }
       if (stick) scrollToBottom();
-    } catch {
-      resume(); // offline or similar: at least reconnect what's streaming
+    } catch (e) {
+      if (e instanceof ApiError && e.status === 404 && conv?.id === target) {
+        // Deleted (e.g. from another device): say so, as load() does.
+        closeStreams();
+        notFound = true;
+        return;
+      }
+      // Offline or a server hiccup: stay quiet and reconnect what's streaming.
+      resume();
     }
   }
 
@@ -257,7 +286,15 @@
   }
   // Restored from the back/forward cache: treat as a long absence.
   const onPageShow = (e: PageTransitionEvent) => e.persisted && catchUp(REFRESH_AFTER_MS);
-  const onOnline = () => catchUp(0);
+  // Back online: catch up for as long as the connection was gone. While
+  // hidden, leave it to the visibility handler (no connections in a
+  // suspended page).
+  const onOffline = () => (offlineAt = Date.now());
+  const onOnline = () => {
+    const away = offlineAt ? Date.now() - offlineAt : 0;
+    offlineAt = 0;
+    if (document.visibilityState === 'visible') catchUp(away);
+  };
 
   // Streams that go quiet while the page is visible (a Wi-Fi to cellular
   // switch, a proxy dropping the connection) are reopened.
@@ -272,10 +309,12 @@
   document.addEventListener('visibilitychange', onVisibility);
   window.addEventListener('pageshow', onPageShow);
   window.addEventListener('online', onOnline);
+  window.addEventListener('offline', onOffline);
   onDestroy(() => {
     document.removeEventListener('visibilitychange', onVisibility);
     window.removeEventListener('pageshow', onPageShow);
     window.removeEventListener('online', onOnline);
+    window.removeEventListener('offline', onOffline);
     clearInterval(watchdog);
     closeStreams();
   });
@@ -368,6 +407,7 @@
       app.toast('No model selected', 'error');
       return false;
     }
+    localSeq++;
     try {
       const c = await ensureConversation();
       const parent = parentId !== undefined ? parentId : (path[path.length - 1]?.id ?? null);
@@ -393,6 +433,7 @@
 
   async function regenerate(m: Message) {
     if (!conv || !modelId) return;
+    localSeq++;
     try {
       const r = await api.post<{ assistant_message: Message }>(`/api/conversations/${conv.id}/messages/${m.id}/regenerate`, {
         model_id: modelId,
