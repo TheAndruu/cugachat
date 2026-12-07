@@ -212,17 +212,35 @@ body {
   font-size: 0.875em;
   font-family: var(--font-mono);
 }
-.prose table {
-  display: block;
+/* Wide tables scroll sideways; an edge fades while there is more table that way. */
+.prose .table-scroll {
   overflow-x: auto;
+  margin: 0.75em 0;
+}
+.prose .table-scroll.more-right {
+  mask-image: linear-gradient(to right, #000 calc(100% - 2.5em), transparent);
+}
+.prose .table-scroll.more-left {
+  mask-image: linear-gradient(to left, #000 calc(100% - 2.5em), transparent);
+}
+.prose .table-scroll.more-left.more-right {
+  mask-image: linear-gradient(to right, transparent, #000 2.5em, #000 calc(100% - 2.5em), transparent);
+}
+.prose table {
   border-collapse: collapse;
   font-size: 0.92em;
+}
+.prose .table-scroll > table {
+  margin: 0;
 }
 .prose th,
 .prose td {
   border: 1px solid var(--border);
   padding: 0.4em 0.7em;
   text-align: left;
+  /* .prose's `anywhere` lets columns shrink to one letter; break-word doesn't. */
+  overflow-wrap: break-word;
+  min-width: 5em;
 }
 .prose th {
   background: var(--surface-2);

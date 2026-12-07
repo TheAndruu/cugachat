@@ -84,6 +84,18 @@ DOMPurify.addHook('uponSanitizeElement', (node, data) => {
   }
 });
 
+// Wide tables scroll sideways inside a wrapper (see .table-scroll in app.css).
+// Done here rather than in the Markdown renderer so raw-HTML tables get it too.
+DOMPurify.addHook('afterSanitizeElements', (node) => {
+  if (node.nodeName !== 'TABLE' || !(node instanceof Element)) return;
+  const parent = node.parentElement;
+  if (parent?.classList.contains('table-scroll')) return;
+  const wrap = node.ownerDocument.createElement('div');
+  wrap.className = 'table-scroll';
+  node.replaceWith(wrap);
+  wrap.appendChild(node);
+});
+
 // Some models (e.g. gpt-oss) cite as 【https://…】; turn those into links.
 const BRACKET_CITE_RE = /【\s*(https?:\/\/[^\s】]+)\s*】/g;
 function citeLabel(url: string) {
