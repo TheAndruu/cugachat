@@ -548,16 +548,74 @@ func TestMultipleProviders(t *testing.T) {
 	}
 }
 
+// Vision, tools, reasoning mode and context window come from the provider
+// on every sync; the admin API can't change them.
+func TestCapabilitiesFollowProvider(t *testing.T) {
+	h := newHarness(t)
+	admin, modelID := h.setupAdmin()
+	get := func() store.Model {
+		var list []store.Model
+		h.do(admin, "GET", "/api/admin/models", nil, &list)
+		for _, m := range list {
+			if m.ID == modelID {
+				return m
+			}
+		}
+		t.Fatal("model missing")
+		return store.Model{}
+	}
+	sync := func(m store.SyncedModel) {
+		m.Name, m.ZDR = "test/zdr-model", true
+		h.fake.models = []store.SyncedModel{m, {Name: "partner/model"}}
+		if code := h.do(admin, "POST", "/api/admin/models/sync", nil, nil); code != 200 {
+			t.Fatalf("sync: %d", code)
+		}
+	}
+
+	sync(store.SyncedModel{SupportsTools: true, SupportsVision: true, Reasoning: "toggle", ContextLength: 128000})
+	if m := get(); !m.SupportsTools || !m.SupportsVision || m.Reasoning != "toggle" || m.ContextLength != 128000 {
+		t.Fatalf("after first sync: %+v", m)
+	}
+
+	// Attempts to override are ignored.
+	path := fmt.Sprintf("/api/admin/models/%d", modelID)
+	h.do(admin, "PATCH", path, map[string]any{"supports_tools": false, "supports_vision": false, "reasoning": "", "context_length": 5}, nil)
+	if m := get(); !m.SupportsTools || !m.SupportsVision || m.Reasoning != "toggle" || m.ContextLength != 128000 {
+		t.Fatalf("admin override took effect: %+v", m)
+	}
+
+	// Each capability follows the provider when its listing changes.
+	sync(store.SyncedModel{SupportsTools: false, SupportsVision: true, Reasoning: "toggle", ContextLength: 128000})
+	if m := get(); m.SupportsTools || !m.SupportsVision {
+		t.Fatalf("tools not updated: %+v", m)
+	}
+	sync(store.SyncedModel{SupportsTools: false, SupportsVision: false, Reasoning: "toggle", ContextLength: 128000})
+	if m := get(); m.SupportsVision {
+		t.Fatalf("vision not updated: %+v", m)
+	}
+	sync(store.SyncedModel{Reasoning: "effort", ContextLength: 128000})
+	if m := get(); m.Reasoning != "effort" {
+		t.Fatalf("reasoning not updated: %+v", m)
+	}
+	sync(store.SyncedModel{Reasoning: "effort", ContextLength: 1048576})
+	if m := get(); m.ContextLength != 1048576 {
+		t.Fatalf("context not updated: %+v", m)
+	}
+}
+
 func TestReasoningEffort(t *testing.T) {
 	h := newHarness(t)
 	admin, modelID := h.setupAdmin()
+	// The mode comes from the provider on every sync; admins can't set it.
+	setMode := func(mode string) {
+		h.fake.models = []store.SyncedModel{{Name: "test/zdr-model", ZDR: true, SupportsTools: true, Reasoning: mode}, {Name: "partner/model"}}
+		if code := h.do(admin, "POST", "/api/admin/models/sync", nil, nil); code != 200 {
+			t.Fatalf("sync: %d", code)
+		}
+	}
+	setMode("toggle")
 	path := fmt.Sprintf("/api/admin/models/%d", modelID)
-	if code := h.do(admin, "PATCH", path, map[string]string{"reasoning": "lots"}, nil); code != 400 {
-		t.Fatalf("invalid reasoning mode accepted: %d", code)
-	}
-	if code := h.do(admin, "PATCH", path, map[string]string{"reasoning": "toggle"}, nil); code != 200 {
-		t.Fatalf("set reasoning mode: %d", code)
-	}
+	h.do(admin, "PATCH", path, map[string]string{"reasoning": "effort"}, nil)
 	var models []userModel
 	h.do(admin, "GET", "/api/models", nil, &models)
 	if len(models) != 1 || models[0].Reasoning != "toggle" {
@@ -611,7 +669,8 @@ func TestReasoningEffort(t *testing.T) {
 	}
 
 	// A model that can't turn reasoning off gets its lowest setting instead.
-	h.do(admin, "PATCH", path, map[string]string{"reasoning": "effort"}, nil)
+	// A later sync changes the mode when the provider's tags change.
+	setMode("effort")
 	if send(convID, map[string]any{"reasoning_effort": "none"}); lastEffort() != "low" {
 		t.Fatalf("effort-only model was sent %q", lastEffort())
 	}
@@ -619,7 +678,7 @@ func TestReasoningEffort(t *testing.T) {
 		t.Fatalf("effort high: sent %q", lastEffort())
 	}
 	// A model without reasoning control never gets the parameter.
-	h.do(admin, "PATCH", path, map[string]string{"reasoning": ""}, nil)
+	setMode("")
 	if send(convID, map[string]any{"reasoning_effort": "high"}); lastEffort() != "" {
 		t.Fatalf("non-reasoning model was sent %q", lastEffort())
 	}

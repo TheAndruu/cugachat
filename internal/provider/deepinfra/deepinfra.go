@@ -114,8 +114,8 @@ func convert(list []modelOut) []store.SyncedModel {
 			ZDR:         m.ZDR,
 			// `deprecated` is a unix time; future values are scheduled deprecations.
 			Deprecated:     m.Deprecated != nil && *m.Deprecated > 0 && *m.Deprecated <= now,
-			SupportsVision: slices.Contains(m.Tags, "multimodal") || slices.Contains(m.Tags, "vision"),
-			SupportsTools:  slices.Contains(m.Tags, "tools"),
+			SupportsVision: supportsVision(m.Tags),
+			SupportsTools:  supportsTools(m.Tags),
 			Reasoning:      reasoningMode(m.Tags),
 		}
 		if sm.Deprecated && m.ReplacedBy != nil {
@@ -140,6 +140,21 @@ func convert(list []modelOut) []store.SyncedModel {
 		out = append(out, sm)
 	}
 	return out
+}
+
+// supportsVision: DeepInfra tags image-input models "multimodal" (audio and
+// video input have their own tags). Checked live (Dec 2026): DeepSeek
+// V4.1 Flash (tagged) described an image; DeepSeek V4 Flash (untagged) was
+// refused with "does not accept image input".
+func supportsVision(tags []string) bool {
+	return slices.Contains(tags, "multimodal") || slices.Contains(tags, "vision")
+}
+
+// supportsTools: checked live (Dec 2026): a "tools" model made a tool call;
+// Mistral Small 24B 2501 (untagged) was refused with "Tool calling is not
+// supported".
+func supportsTools(tags []string) bool {
+	return slices.Contains(tags, "tools")
 }
 
 // reasoningMode reads DeepInfra's tags. Checked live (Dec 2026) with

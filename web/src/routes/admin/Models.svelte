@@ -120,6 +120,13 @@
     }
   }
 
+  // Capabilities follow the provider's listing on every sync; not admin settings.
+  function reasoningLabel(r: ReasoningMode): string {
+    if (r === 'toggle') return 'Off, Low, Medium, High';
+    if (r === 'effort') return "Low, Medium, High (can't be turned off)";
+    return 'None';
+  }
+
   async function patchModel(m: AdminModel, body: Partial<AdminModel>) {
     try {
       const updated = await api.patch<AdminModel>(`/api/admin/models/${m.id}`, body);
@@ -338,27 +345,19 @@
                     onchange={(e) => patchModel(m, { display_name: e.currentTarget.value })}
                   />
                 </div>
-                <div class="flex items-center justify-between text-sm">
-                  <span>Supports web search tools</span>
-                  <Toggle checked={m.supports_tools} label="Tools" onchange={(v) => patchModel(m, { supports_tools: v })} />
-                </div>
-                <div class="flex items-center justify-between text-sm">
-                  <span>Vision (can see attached images)</span>
-                  <Toggle checked={m.supports_vision} label="Vision" onchange={(v) => patchModel(m, { supports_vision: v })} />
-                </div>
                 <div>
-                  <label class="label text-xs" for={'rs' + m.id}>Reasoning control in chats</label>
-                  <select
-                    id={'rs' + m.id}
-                    class="input"
-                    value={m.reasoning}
-                    onchange={(e) => patchModel(m, { reasoning: e.currentTarget.value as ReasoningMode })}
-                  >
-                    <option value="">None (not a reasoning model)</option>
-                    <option value="effort">Low / Medium / High (can't be turned off)</option>
-                    <option value="toggle">Off / Low / Medium / High</option>
-                  </select>
-                  <p class="mt-1 text-xs text-muted">Set automatically from the provider's tags. Change it if the model behaves differently.</p>
+                  <p class="label text-xs">Capabilities</p>
+                  <dl class="grid grid-cols-[1fr_auto] gap-x-4 gap-y-1 text-sm">
+                    <dt>Web search tools</dt>
+                    <dd class="text-right text-muted">{m.supports_tools ? 'Yes' : 'No'}</dd>
+                    <dt>Vision (can see attached images)</dt>
+                    <dd class="text-right text-muted">{m.supports_vision ? 'Yes' : 'No'}</dd>
+                    <dt>Reasoning in chats</dt>
+                    <dd class="text-right text-muted">{reasoningLabel(m.reasoning)}</dd>
+                    <dt>Context window</dt>
+                    <dd class="text-right text-muted">{m.context_length ? m.context_length.toLocaleString() + ' tokens' : 'Unknown'}</dd>
+                  </dl>
+                  <p class="mt-1 text-xs text-muted">As listed by {providerName(m.provider)}, updated on every model sync.</p>
                 </div>
               </div>
             {/if}

@@ -180,11 +180,6 @@ const (
 	ReasoningToggle = "toggle" // off / low / medium / high
 )
 
-// ValidReasoning reports whether v is a reasoning control mode.
-func ValidReasoning(v string) bool {
-	return v == ReasoningNone || v == ReasoningEffort || v == ReasoningToggle
-}
-
 // EffortFor maps a requested reasoning effort ("", "none", "low", "medium",
 // "high") to what should be sent for this model. Anything unset or not
 // supported becomes the model's lowest setting ("none" where reasoning can be
@@ -300,16 +295,19 @@ func (s *Store) SyncModels(ctx context.Context, provider string, list []SyncedMo
 			return err
 		}
 		for _, m := range list {
-			// Capability flags come from provider tags for new models only;
-			// afterwards they're the admin's to adjust.
+			// Capabilities (vision, tools, reasoning mode, context window)
+			// always follow the provider's listing: a model has them or it
+			// doesn't, and the provider's API enforces it, so there's
+			// nothing for an admin to choose.
 			_, err := tx.ExecContext(ctx, `INSERT INTO models (provider, name, description, zdr, available, deprecated, replaced_by,
 					supports_vision, supports_tools, context_length, input_cents_per_mtok, output_cents_per_mtok, discount, cached_input_cents_per_mtok, reasoning, synced_at)
 				VALUES (?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 				ON CONFLICT(provider, name) DO UPDATE SET description = excluded.description, zdr = excluded.zdr, available = 1,
 					deprecated = excluded.deprecated, replaced_by = excluded.replaced_by, context_length = excluded.context_length,
+					supports_vision = excluded.supports_vision, supports_tools = excluded.supports_tools,
 					input_cents_per_mtok = excluded.input_cents_per_mtok, output_cents_per_mtok = excluded.output_cents_per_mtok,
 					discount = excluded.discount, cached_input_cents_per_mtok = excluded.cached_input_cents_per_mtok,
-					reasoning = COALESCE(models.reasoning, excluded.reasoning), synced_at = excluded.synced_at`,
+					reasoning = excluded.reasoning, synced_at = excluded.synced_at`,
 				provider, m.Name, m.Description, boolInt(m.ZDR), boolInt(m.Deprecated), m.ReplacedBy, boolInt(m.SupportsVision),
 				boolInt(m.SupportsTools), m.ContextLength, m.InputCentsPerMTok, m.OutputCentsPerMTok, m.Discount, m.CachedInputCentsPerMTok, m.Reasoning, t)
 			if err != nil {
@@ -360,11 +358,8 @@ func (s *Store) SyncModels(ctx context.Context, provider string, list []SyncedMo
 }
 
 type ModelPatch struct {
-	Enabled        *bool
-	DisplayName    *string
-	SupportsTools  *bool
-	SupportsVision *bool
-	Reasoning      *string
+	Enabled     *bool
+	DisplayName *string
 }
 
 func (s *Store) UpdateModel(ctx context.Context, id int64, p ModelPatch) error {
@@ -377,15 +372,6 @@ func (s *Store) UpdateModel(ctx context.Context, id int64, p ModelPatch) error {
 	}
 	if p.DisplayName != nil {
 		sets, args = append(sets, "display_name = ?"), append(args, *p.DisplayName)
-	}
-	if p.SupportsTools != nil {
-		sets, args = append(sets, "supports_tools = ?"), append(args, boolInt(*p.SupportsTools))
-	}
-	if p.SupportsVision != nil {
-		sets, args = append(sets, "supports_vision = ?"), append(args, boolInt(*p.SupportsVision))
-	}
-	if p.Reasoning != nil {
-		sets, args = append(sets, "reasoning = ?"), append(args, *p.Reasoning)
 	}
 	if len(sets) == 0 {
 		return nil

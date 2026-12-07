@@ -86,3 +86,42 @@ func TestReasoningMode(t *testing.T) {
 		}
 	}
 }
+
+// Tags as DeepInfra lists them (Dec 2026); the untagged cases were confirmed
+// live to be refused by the API.
+func TestSupportsVision(t *testing.T) {
+	cases := []struct {
+		tags []string
+		want bool
+	}{
+		{[]string{"multimodal", "reasoning", "tools"}, true},             // DeepSeek V4.1 Flash
+		{[]string{"ocr", "tools", "multimodal"}, true},                   // Qwen3-VL, Gemma 3
+		{[]string{"tools", "multimodal", "input-video"}, true},           // Qwen3.5
+		{[]string{"vision"}, true},                                       // older listings
+		{[]string{"tools", "reasoning", "can-disable-reasoning"}, false}, // DeepSeek V4 Flash
+		{[]string{"input-audio"}, false},                                 // audio isn't images
+		{nil, false},
+	}
+	for _, c := range cases {
+		if got := supportsVision(c.tags); got != c.want {
+			t.Errorf("supportsVision(%v) = %v, want %v", c.tags, got, c.want)
+		}
+	}
+}
+
+func TestSupportsTools(t *testing.T) {
+	cases := []struct {
+		tags []string
+		want bool
+	}{
+		{[]string{"multimodal", "tools"}, true},
+		{[]string{"tools"}, true},
+		{[]string{"json", "structured-output"}, false}, // Mistral Small 24B 2501
+		{nil, false},
+	}
+	for _, c := range cases {
+		if got := supportsTools(c.tags); got != c.want {
+			t.Errorf("supportsTools(%v) = %v, want %v", c.tags, got, c.want)
+		}
+	}
+}
