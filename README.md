@@ -14,6 +14,7 @@ It's like ChatGPT or Chatbox, but:
 - **Simple chat:** pick a model (with its price and abilities shown), and set how much it should "think" for models that can reason.
 - **Web search and reading links.** It can search the web and read pages you link to, through its own private search engine ([SearXNG](https://github.com/searxng/searxng)), so your searches don't go to an ad company.
 - **Attach photos, PDFs and text files.** Paste or drag them into the message box.
+- **Talk instead of type.** A microphone button turns speech into text you can edit before sending. It works with any OpenAI-compatible speech-to-text server, including one running on your own computer, so your voice never has to leave the house (see [Speech to text](#speech-to-text)).
 - **Organize:** folders, pinned chats, search across all your chats, and a trash that keeps deleted chats for 30 days.
 - **Edit and retry:** edit a message or regenerate a reply, and flip between versions.
 - **Long chats just work:** when a chat gets too long for a model, older messages are summarized automatically.
@@ -57,7 +58,7 @@ Why HTTPS? Browsers only allow some features, like installing a site as an app o
 - **searxng** is the private search engine it uses for web search.
 - **caddy** (optional) adds HTTPS.
 
-All three run as Docker containers on one always-on machine. The only things that leave your network are requests to the AI provider, web searches, and pages you ask it to read.
+All three run as Docker containers on one always-on machine. The only things that leave your network are requests to the AI provider, web searches, pages you ask it to read, and voice recordings if you use an online speech-to-text service.
 
 ## What you need
 
@@ -92,8 +93,9 @@ Then:
 1. Open the address the installer showed you (`http://<the computer's IP address>:8090`, or your `https://` name) and paste the setup token to create the admin account.
 2. **Admin → Models:** paste your DeepInfra key and turn on a few models.
 3. **Admin → Web search:** turn it on.
-4. **Admin → Users:** add an account for each person. Each gets a temporary password and picks their own when they first sign in.
-5. In your router's settings, give the computer a fixed IP address ("DHCP reservation" or "address reservation"), so the address doesn't change.
+4. **Admin → Speech** (optional): set up speech to text; see [Speech to text](#speech-to-text).
+5. **Admin → Users:** add an account for each person. Each gets a temporary password and picks their own when they first sign in.
+6. In your router's settings, give the computer a fixed IP address ("DHCP reservation" or "address reservation"), so the address doesn't change.
 
 Your settings live in `.env`, which you can edit any time (then run `docker compose up -d`). Don't edit `compose.yml`: updates replace it.
 
@@ -104,6 +106,7 @@ Your settings live in `.env`, which you can edit any time (then run `docker comp
 **HTTPS** is recommended for everyday use:
 - Traffic between your devices and the server is encrypted.
 - On iPhone and Android you can add it to your home screen, and it opens like a regular app.
+- The microphone button for [speech to text](#speech-to-text) works.
 - You get a friendly address like `https://chat.example.com` instead of an IP address and port.
 - It stays local. The certificate is issued without opening anything to the internet, so the server is still only reachable on your Wi-Fi.
 
@@ -183,6 +186,28 @@ The first certificate takes about 15–20 minutes.
 - **No certificate after 30 minutes:** run `docker compose logs caddy` and check your DNS records.
 - **On a Mac:** in Docker Desktop, turn on **Settings → Advanced → Allow privileged port mapping**.
 
+## Speech to text
+
+Turn on the microphone button under **Admin → Speech**. CugaChat doesn't do the transcribing itself: it sends the recording to a speech-to-text server you choose. Any server with an OpenAI-compatible transcription API works:
+
+- **A local server**, such as a Whisper server like [Speaches](https://github.com/speaches-ai/speaches) running on the same computer or elsewhere on your network. Your voice never leaves the house.
+- **An online provider**, such as DeepInfra. Pick one that promises zero data retention.
+
+Fill in:
+
+- **Base URL:** the address before `/audio/transcriptions`, usually ending in `/v1` (e.g. `http://192.168.1.50:8000/v1`).
+- **API key:** if the server needs one. It's stored encrypted, like your DeepInfra key.
+- **Model:** press **Load models** to pick from the server's list.
+- **Language** (optional) and the **longest recording** allowed.
+
+Press **Test** to transcribe a short built-in clip with those settings before saving.
+
+Good to know:
+
+- **It needs HTTPS.** Browsers only allow the microphone on secure sites, so the button is hidden on a plain `http://` address. See [HTTP or HTTPS?](#http-or-https)
+- **The text is never sent automatically.** It lands in the message box for you to check and edit first.
+- **Recordings go through CugaChat**, not straight from the browser to the speech server, so devices never see the API key. Audio and transcripts aren't stored or logged.
+
 ## Using it away from home
 
 CugaChat is deliberately not on the internet. To use it on the go from your own devices, without opening your network, see [Remote access with Tailscale](docs/tailscale.md).
@@ -233,6 +258,7 @@ docker compose start cugachat
 - People only see their own chats. Admins manage accounts but can't read other people's chats in the app.
 - Passwords are stored securely hashed, and repeated failed logins are slowed down.
 - Location data is stripped from photos before they're uploaded.
+- Voice recordings and their transcripts aren't stored or logged.
 - When the AI reads a link, it can't be tricked into reaching devices on your home network.
 - The app never loads anything from other sites, so AI replies can't contain tracking images.
 
