@@ -59,10 +59,13 @@ type FunctionDef struct {
 }
 
 type ChatRequest struct {
-	Model     string
-	Messages  []Message
-	Tools     []Tool
-	MaxTokens int
+	Model    string
+	Messages []Message
+	Tools    []Tool
+	// ToolChoice is sent as tool_choice when set, e.g. "none" to make the
+	// model answer in text even though tools are defined.
+	ToolChoice string
+	MaxTokens  int
 	// ReasoningEffort is sent as reasoning_effort when set: "none", "low",
 	// "medium" or "high". Empty leaves it to the model's default.
 	ReasoningEffort string
@@ -172,6 +175,7 @@ type wireRequest struct {
 	Model         string         `json:"model"`
 	Messages      []Message      `json:"messages"`
 	Tools         []Tool         `json:"tools,omitempty"`
+	ToolChoice    string         `json:"tool_choice,omitempty"`
 	Stream        bool           `json:"stream"`
 	StreamOptions map[string]any `json:"stream_options,omitempty"`
 	MaxTokens     int            `json:"max_tokens,omitempty"`
@@ -208,6 +212,7 @@ func (c *OpenAICompat) ChatStream(ctx context.Context, apiKey string, req ChatRe
 		Model:           req.Model,
 		Messages:        req.Messages,
 		Tools:           req.Tools,
+		ToolChoice:      req.ToolChoice,
 		Stream:          true,
 		StreamOptions:   map[string]any{"include_usage": true},
 		MaxTokens:       req.MaxTokens,

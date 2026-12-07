@@ -15,9 +15,12 @@ type SystemSettings struct {
 	SearxngURL       string `json:"searxng_url"`
 	SearchResults    int    `json:"search_results"`
 	SafeSearch       int    `json:"safe_search"` // 0 off, 1 moderate, 2 strict
-	FetchEnabled     bool   `json:"fetch_enabled"`
-	TitleModelID     int64  `json:"title_model_id"`
-	DefaultModelID   int64  `json:"default_model_id"`
+	// MaxToolRounds caps rounds of tool calls (searches and page reads) per
+	// reply; calls the model makes together count as one round.
+	MaxToolRounds  int   `json:"max_tool_rounds"`
+	FetchEnabled   bool  `json:"fetch_enabled"`
+	TitleModelID   int64 `json:"title_model_id"`
+	DefaultModelID int64 `json:"default_model_id"`
 
 	// Speech to text through an OpenAI-compatible server. The API key is
 	// stored separately, encrypted (see GetSTTKey).
@@ -35,6 +38,7 @@ func DefaultSystemSettings() SystemSettings {
 		SearxngURL:       "http://searxng:8080",
 		SearchResults:    6,
 		SafeSearch:       1,
+		MaxToolRounds:    5,
 		FetchEnabled:     true,
 		STTMaxSeconds:    120,
 	}

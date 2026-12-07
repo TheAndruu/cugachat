@@ -438,6 +438,9 @@ func (s *Server) adminSetSettings(w http.ResponseWriter, r *http.Request) {
 	if st.SearchResults < 1 || st.SearchResults > 20 {
 		st.SearchResults = 6
 	}
+	if st.MaxToolRounds < 1 || st.MaxToolRounds > 20 {
+		st.MaxToolRounds = store.DefaultSystemSettings().MaxToolRounds
+	}
 	if st.SafeSearch < 0 || st.SafeSearch > 2 {
 		st.SafeSearch = 1
 	}

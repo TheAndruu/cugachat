@@ -24,11 +24,15 @@ import (
 
 const (
 	MaxGeneration = 15 * time.Minute
-	maxToolRounds = 5
 	saveEvery     = time.Second
 	// Images older than this many user turns are summarized as text, to keep
 	// requests small.
 	imageTurns = 4
+)
+
+const (
+	lastToolRoundNote = "[Tool limit reached: no more searches or page reads are available. Write your final answer to the user now, using the results you already have.]"
+	toolLimitNote     = "\n\n*Stopped: the model kept searching past the limit without writing an answer. Try Regenerate.*"
 )
 
 type Service struct {
@@ -218,6 +222,7 @@ func (s *Service) generate(ctx context.Context, g *Generation, p StartParams, ts
 		tools = toolDefs(sys.FetchEnabled)
 	}
 
+	maxRounds := toolRounds(sys)
 	var usage provider.Usage
 	for round := 0; ; round++ {
 		if round > 0 {
@@ -228,8 +233,15 @@ func (s *Service) generate(ctx context.Context, g *Generation, p StartParams, ts
 			}
 			ts.mu.Unlock()
 		}
+		// The last round must produce the answer: tools stay defined (the
+		// history holds tool calls) but the model may not call them.
+		final := len(tools) > 0 && round >= maxRounds
+		toolChoice := ""
+		if final {
+			toolChoice = "none"
+		}
 		res, err := prov.ChatStream(ctx, apiKey, provider.ChatRequest{Model: p.Model.Name, Messages: msgs, Tools: tools,
-			ReasoningEffort: p.Model.EffortFor(p.ReasoningEffort)},
+			ToolChoice: toolChoice, ReasoningEffort: p.Model.EffortFor(p.ReasoningEffort)},
 			func(d provider.Delta) {
 				ts.mu.Lock()
 				ts.content.WriteString(d.Content)
@@ -259,13 +271,26 @@ func (s *Service) generate(ctx context.Context, g *Generation, p StartParams, ts
 			s.recordUsage(p.User.ID, &p.Assistant.ID, p.Model, "chat", usage)
 			return err
 		}
-		if len(res.ToolCalls) == 0 || round >= maxToolRounds {
+		if len(res.ToolCalls) == 0 {
+			break
+		}
+		if final {
+			// Some models ignore tool_choice "none". Don't run the calls; say
+			// the reply ended without an answer rather than stopping silently.
+			s.Log.Warn("model kept calling tools after the limit", "model", p.Model.Name)
+			ts.mu.Lock()
+			ts.content.WriteString(toolLimitNote)
+			ts.mu.Unlock()
+			g.emit(Event{Type: "delta", Data: toolLimitNote})
 			break
 		}
 		msgs = append(msgs, provider.Message{Role: "assistant", Content: res.Content, ToolCalls: res.ToolCalls})
-		for _, call := range res.ToolCalls {
+		for i, call := range res.ToolCalls {
 			step, text := s.runTool(ctx, sys, call)
 			s.addStep(g, ts, step)
+			if round+1 >= maxRounds && i == len(res.ToolCalls)-1 {
+				text += "\n\n" + lastToolRoundNote
+			}
 			msgs = append(msgs, provider.Message{Role: "tool", ToolCallID: call.ID, Content: text})
 		}
 		if ctx.Err() != nil {
@@ -274,6 +299,14 @@ func (s *Service) generate(ctx context.Context, g *Generation, p StartParams, ts
 	}
 	s.recordUsage(p.User.ID, &p.Assistant.ID, p.Model, "chat", usage)
 	return nil
+}
+
+// toolRounds is the admin's limit on rounds of tool calls per reply.
+func toolRounds(sys store.SystemSettings) int {
+	if sys.MaxToolRounds < 1 {
+		return store.DefaultSystemSettings().MaxToolRounds
+	}
+	return sys.MaxToolRounds
 }
 
 func (s *Service) addStep(g *Generation, ts *turnState, step store.ToolStep) {
@@ -316,6 +349,12 @@ func (s *Service) systemPrompt(p StartParams, sys store.SystemSettings, useTools
 		time.Now().Format("Monday, January 2, 2006"))
 	if useTools {
 		b.WriteString(" You can search the web and read web pages with the provided tools. Use them when the question needs current or specific information you don't reliably know. Cite sources as Markdown links.")
+		n := toolRounds(sys)
+		rounds := fmt.Sprintf("%d rounds", n)
+		if n == 1 {
+			rounds = "1 round"
+		}
+		fmt.Fprintf(&b, " You can make at most %s of tool calls per reply (calls made together count as one round), so make related searches together and then write your answer.", rounds)
 	}
 	custom := strings.TrimSpace(p.Conv.SystemPrompt)
 	if custom == "" {

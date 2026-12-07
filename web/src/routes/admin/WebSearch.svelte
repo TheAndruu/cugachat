@@ -89,10 +89,14 @@
           </div>
         {/if}
       </div>
-      <div class="grid gap-3 sm:grid-cols-2">
+      <div class="grid gap-3 sm:grid-cols-3">
         <div>
           <label class="label" for="rc">Results per search</label>
           <input id="rc" class="input" type="number" min="1" max="20" bind:value={s.search_results} />
+        </div>
+        <div>
+          <label class="label" for="tr">Search rounds per reply</label>
+          <input id="tr" class="input" type="number" min="1" max="20" bind:value={s.max_tool_rounds} />
         </div>
         <div>
           <label class="label" for="ss">Safe search</label>
@@ -103,6 +107,9 @@
           </select>
         </div>
       </div>
+      <p class="-mt-1 text-xs text-muted">
+        Search rounds: how many times a model may search or read pages before it has to answer. Searches it makes together count as one round.
+      </p>
       <div class="flex justify-end"><button class="btn-primary" onclick={save}>Save</button></div>
     </section>
 

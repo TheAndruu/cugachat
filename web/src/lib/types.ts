@@ -168,6 +168,7 @@ export interface SystemSettings {
   searxng_url: string;
   search_results: number;
   safe_search: number;
+  max_tool_rounds: number;
   fetch_enabled: boolean;
   title_model_id: number;
   default_model_id: number;

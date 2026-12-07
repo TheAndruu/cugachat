@@ -39,6 +39,9 @@ type fakeProvider struct {
 	id       string              // default "deepinfra"
 	models   []store.SyncedModel // default: one ZDR model, one partner model
 	listErr  error
+	// toolHungry keeps calling web_search until told tool_choice "none";
+	// with ignoreToolChoice it never stops.
+	toolHungry, ignoreToolChoice bool
 }
 
 func (f *fakeProvider) Info() provider.Info {
@@ -88,6 +91,11 @@ func (f *fakeProvider) ChatStream(ctx context.Context, key string, req provider.
 	}
 	if req.MaxTokens > 0 { // title request
 		return &provider.Result{Content: "Pelican Facts"}, nil
+	}
+	if f.toolHungry && len(req.Tools) > 0 && (req.ToolChoice != "none" || f.ignoreToolChoice) {
+		onDelta(provider.Delta{Content: "Let me look that up."})
+		return &provider.Result{Content: "Let me look that up.", ToolCalls: []provider.ToolCall{{ID: "c1", Type: "function",
+			Function: provider.FunctionCall{Name: "web_search", Arguments: `{"query":"pelicans"}`}}}}, nil
 	}
 	if len(req.Tools) > 0 && last.Role != "tool" {
 		return &provider.Result{ToolCalls: []provider.ToolCall{{ID: "c1", Type: "function",
@@ -359,6 +367,53 @@ func TestWebSearchToolLoop(t *testing.T) {
 	}
 	if !found {
 		t.Fatal("tool result never sent to the model")
+	}
+}
+
+func TestToolLimitForcesAnswer(t *testing.T) {
+	for _, ignore := range []bool{false, true} {
+		h := newHarness(t)
+		h.fake.toolHungry, h.fake.ignoreToolChoice = true, ignore
+		admin, modelID := h.setupAdmin()
+		var st store.SystemSettings
+		h.do(admin, "GET", "/api/admin/settings", nil, &st)
+		st.WebSearchEnabled = true
+		st.MaxToolRounds = 3
+		h.do(admin, "PUT", "/api/admin/settings", st, nil)
+
+		convID := h.newChat(admin)
+		var sent sendResp
+		h.do(admin, "POST", "/api/conversations/"+convID+"/messages",
+			map[string]any{"content": "latest pelican news", "parent_id": nil, "model_id": modelID, "web_search": true}, &sent)
+		evs := h.stream(admin, sent.AssistantMessage.ID, "")
+		var done store.Message
+		json.Unmarshal([]byte(evs[len(evs)-1].data), &done)
+		if len(done.ToolSteps) != 3 {
+			t.Fatalf("ignore=%v: tool steps: %d", ignore, len(done.ToolSteps))
+		}
+		if ignore {
+			if !strings.Contains(done.Content, "Try Regenerate") {
+				t.Fatalf("no limit note: %q", done.Content)
+			}
+			continue
+		}
+		if !strings.HasSuffix(done.Content, "Hello world") {
+			t.Fatalf("no final answer: %q", done.Content)
+		}
+		h.fake.mu.Lock()
+		var last provider.ChatRequest
+		for _, r := range h.fake.requests {
+			if r.MaxTokens == 0 {
+				last = r
+			}
+		}
+		h.fake.mu.Unlock()
+		if last.ToolChoice != "none" || !strings.Contains(last.Messages[len(last.Messages)-1].Content.(string), "Tool limit reached") {
+			t.Fatalf("final request: choice=%q", last.ToolChoice)
+		}
+		if sp, _ := last.Messages[0].Content.(string); !strings.Contains(sp, "at most 3 rounds of tool calls") {
+			t.Fatalf("limit not in system prompt: %q", sp)
+		}
 	}
 }
 
