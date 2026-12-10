@@ -58,3 +58,16 @@ export function formatSeconds(s: number): string {
   const m = Math.floor(s / 60);
   return `${m}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
 }
+
+// How loud a slice of mic audio is, 0 to 1, for the recording waveform.
+// samples are an AnalyserNode's byte time-domain data (silence is 128).
+// The square root lifts quiet speech so the bars move for normal talking.
+export function micLevel(samples: ArrayLike<number>): number {
+  if (!samples.length) return 0;
+  let sum = 0;
+  for (let i = 0; i < samples.length; i++) {
+    const v = (samples[i] - 128) / 128;
+    sum += v * v;
+  }
+  return Math.min(1, Math.sqrt(Math.sqrt(sum / samples.length)) * 2);
+}

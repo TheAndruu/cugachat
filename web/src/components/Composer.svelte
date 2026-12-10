@@ -5,7 +5,7 @@
   import { app } from '../lib/app.svelte';
   import type { Attachment, ContextEstimate, ReasoningEffort, ReasoningMode } from '../lib/types';
   import { isTouch, prepareImage } from '../lib/util';
-  import { filenameFor, formatSeconds, isInstalledApp, micBlockedMessage, pickMimeType } from '../lib/recorder';
+  import { filenameFor, formatSeconds, isInstalledApp, micBlockedMessage, micLevel, pickMimeType } from '../lib/recorder';
   import { onDestroy } from 'svelte';
 
   let {
@@ -191,8 +191,80 @@
   let timer: ReturnType<typeof setInterval> | undefined;
   let cancelled = false;
 
+  // Waveform: the mic's recent loudness, drawn as bars that scroll left in
+  // the recording pill, so it's clear the mic is hearing you. Local only.
+  const WAVE_BARS = 14;
+  const WAVE_STEP_MS = 70;
+  let audioCtx: AudioContext | null = null;
+  let waveCanvas = $state<HTMLCanvasElement | undefined>();
+  let waveFrame = 0;
+
+  // Made during the tap: iOS keeps an AudioContext created later suspended.
+  function newAudioContext(): AudioContext | null {
+    const Ctx = window.AudioContext ?? (window as Window & { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+    try {
+      return Ctx ? new Ctx() : null;
+    } catch {
+      return null;
+    }
+  }
+
+  function startWaveform(ctx: AudioContext, s: MediaStream) {
+    const analyser = ctx.createAnalyser();
+    analyser.fftSize = 1024;
+    ctx.createMediaStreamSource(s).connect(analyser);
+    void ctx.resume().catch(() => {});
+    const samples = new Uint8Array(analyser.fftSize);
+    const levels: number[] = new Array(WAVE_BARS).fill(0);
+    let last = 0;
+    const step = (now: number) => {
+      waveFrame = requestAnimationFrame(step);
+      if (now - last < WAVE_STEP_MS) return;
+      last = now;
+      analyser.getByteTimeDomainData(samples);
+      levels.shift();
+      levels.push(micLevel(samples));
+      if (waveCanvas) drawWave(waveCanvas, levels);
+    };
+    waveFrame = requestAnimationFrame(step);
+  }
+
+  function drawWave(canvas: HTMLCanvasElement, levels: number[]) {
+    const dpr = window.devicePixelRatio || 1;
+    const w = Math.round(canvas.clientWidth * dpr);
+    const h = Math.round(canvas.clientHeight * dpr);
+    if (!w || !h) return;
+    if (canvas.width !== w || canvas.height !== h) {
+      canvas.width = w;
+      canvas.height = h;
+    }
+    const g = canvas.getContext('2d');
+    if (!g) return;
+    g.clearRect(0, 0, w, h);
+    g.fillStyle = getComputedStyle(canvas).color;
+    const slot = w / levels.length;
+    const bar = Math.max(1, slot * 0.55);
+    const min = 2 * dpr;
+    levels.forEach((lv, i) => {
+      const bh = Math.max(min, lv * h);
+      const x = i * slot + (slot - bar) / 2;
+      const y = (h - bh) / 2;
+      g.beginPath();
+      if (g.roundRect) g.roundRect(x, y, bar, bh, bar / 2);
+      else g.rect(x, y, bar, bh);
+      g.fill();
+    });
+  }
+
+  function stopWaveform() {
+    cancelAnimationFrame(waveFrame);
+    void audioCtx?.close().catch(() => {});
+    audioCtx = null;
+  }
+
   function releaseMic() {
     clearInterval(timer);
+    stopWaveform();
     window.removeEventListener('keydown', onRecKey);
     stream?.getTracks().forEach((t) => t.stop());
     stream = null;
@@ -208,9 +280,11 @@
 
   async function startRecording() {
     if (recState !== 'idle') return;
+    audioCtx = newAudioContext();
     try {
       stream = await navigator.mediaDevices.getUserMedia({ audio: true });
     } catch (e) {
+      stopWaveform();
       const denied = e instanceof DOMException && (e.name === 'NotAllowedError' || e.name === 'SecurityError');
       app.toast(denied ? micBlockedMessage(isInstalledApp()) : 'No microphone found.', 'error');
       return;
@@ -241,6 +315,13 @@
     recorder.start(1000);
     recState = 'recording';
     elapsed = 0;
+    if (audioCtx) {
+      try {
+        startWaveform(audioCtx, stream);
+      } catch {
+        stopWaveform(); // the pill still shows the pulsing dot and timer
+      }
+    }
     timer = setInterval(() => {
       elapsed = (Date.now() - started) / 1000;
       if (elapsed >= sttMaxSeconds) stopRecording();
@@ -368,6 +449,7 @@
             title="Stop and transcribe (Esc to cancel)"
           >
             <span class="size-2 animate-pulse rounded-full bg-danger"></span>
+            <canvas bind:this={waveCanvas} class="h-5 w-12" aria-hidden="true"></canvas>
             <span class="tabular-nums">{formatSeconds(elapsed)}</span>
             <Icon name="stop" size={14} />
           </button>
