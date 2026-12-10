@@ -10,6 +10,8 @@ export interface Toast {
 
 type Theme = 'system' | 'light' | 'dark';
 const media = window.matchMedia('(prefers-color-scheme: dark)');
+// Same rule as the `wide` variant in app.css: room for the permanent sidebar.
+const WIDE_QUERY = '(min-width: 48rem) and (min-height: 30rem)';
 
 export function applyTheme(theme: Theme) {
   const dark = theme === 'dark' || (theme === 'system' && media.matches);
@@ -32,6 +34,20 @@ class AppState {
   constructor() {
     applyTheme((localStorage.getItem('theme') as Theme) || 'system');
     media.addEventListener('change', () => applyTheme(this.user?.settings.theme ?? 'system'));
+    // The drawer is hidden, not closed, on a wide screen; close it so it
+    // doesn't pop back up when the screen narrows again.
+    window.matchMedia(WIDE_QUERY).addEventListener('change', (e) => {
+      if (e.matches) this.sidebarOpen = false;
+    });
+    // Turning the device closes the drawer: on a phone on its side it would
+    // cover most of the short screen. The menu button opens it again. A real
+    // rotation event, not an orientation media query: that one also flips
+    // when a keyboard shrinks a short phone's screen, closing the drawer
+    // mid-search. screen.orientation needs iOS 16.4+; older browsers get
+    // orientationchange.
+    const closeDrawer = () => (this.sidebarOpen = false);
+    if (screen.orientation) screen.orientation.addEventListener('change', closeDrawer);
+    else window.addEventListener('orientationchange', closeDrawer);
     setAuthHandlers(
       () => {
         this.user = null;

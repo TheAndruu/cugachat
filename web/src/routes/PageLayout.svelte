@@ -7,7 +7,7 @@
 
 <div class="flex h-full flex-col">
   <header class="safe-top flex shrink-0 items-center gap-1 border-b border-line px-2 py-1.5">
-    <button class="icon-btn md:hidden" onclick={() => (app.sidebarOpen = true)} aria-label="Open menu"><Icon name="menu" /></button>
+    <button class="header-btn wide:hidden" onclick={() => (app.sidebarOpen = true)} aria-label="Open menu"><Icon name="menu" /></button>
     <h1 class="flex-1 truncate px-2 text-[15px] font-semibold">{title}</h1>
     {@render actions?.()}
   </header>

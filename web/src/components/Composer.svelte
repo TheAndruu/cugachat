@@ -436,7 +436,7 @@
       {/if}
       <div class="flex-1"></div>
       <!-- Too wide for a phone's composer row; tablets and desktops show it. -->
-      <div class="hidden md:block"><ContextMeter estimate={context} input={inputTokens} /></div>
+      <div class="hidden wide:block"><ContextMeter estimate={context} input={inputTokens} /></div>
       {#if busy}
         <button class="flex size-9 shrink-0 items-center justify-center rounded-full bg-text text-bg" onclick={onStop} aria-label="Stop">
           <Icon name="stop" size={16} />

@@ -481,14 +481,14 @@
       <p class="text-xs text-muted">Images, PDFs and text files</p>
     </div>
   {/if}
-  <header class="safe-top flex shrink-0 items-center gap-1 border-b border-line bg-bg px-2 py-1.5 md:border-transparent">
-    <button class="icon-btn md:hidden" onclick={() => (app.sidebarOpen = true)} aria-label="Open menu"><Icon name="menu" /></button>
-    <div class="flex min-w-0 flex-1 justify-center md:justify-start">
+  <header class="safe-top flex shrink-0 items-center gap-1 border-b border-line bg-bg px-2 py-1.5 wide:border-transparent">
+    <button class="header-btn wide:hidden" onclick={() => (app.sidebarOpen = true)} aria-label="Open menu"><Icon name="menu" /></button>
+    <div class="flex min-w-0 flex-1 justify-center wide:justify-start">
       {#if app.models.length}
-        <div class="flex min-w-0 max-w-[70vw] md:max-w-md"><ModelPicker models={app.models} bind:value={modelId} /></div>
+        <div class="flex min-w-0 max-w-[70vw] wide:max-w-md"><ModelPicker models={app.models} bind:value={modelId} /></div>
       {/if}
     </div>
-    <a href="/" use:link class="icon-btn md:hidden" aria-label="New chat"><Icon name="plus" /></a>
+    <a href="/" use:link class="header-btn wide:hidden" aria-label="New chat"><Icon name="plus" /></a>
   </header>
 
   <div bind:this={scroller} onscroll={onScroll} class="min-h-0 flex-1 overflow-y-auto scroll-thin">

@@ -29,14 +29,17 @@
   <ChangePassword />
 {:else if app.user && !bare}
   <div class="flex h-full">
-    <!-- Sidebar: persistent on desktop, a drawer on phones -->
-    <aside class="hidden w-72 shrink-0 border-r border-line md:block">
+    <!-- Sidebar: persistent on desktop and tablets, a drawer on phones (either way up) -->
+    <aside class="hidden w-72 shrink-0 border-r border-line wide:block">
       <Sidebar />
     </aside>
     {#if app.sidebarOpen}
-      <div class="fixed inset-0 z-40 md:hidden">
+      <div class="fixed inset-0 z-40 wide:hidden">
         <button class="absolute inset-0 bg-black/40" aria-label="Close menu" onclick={() => (app.sidebarOpen = false)}></button>
-        <aside class="absolute inset-y-0 left-0 w-[85%] max-w-80 border-r border-line bg-bg shadow-xl">
+        <aside
+          class="absolute inset-y-0 left-0 w-[85%] max-w-80 border-r border-line bg-bg shadow-xl"
+          style="padding-left: env(safe-area-inset-left)"
+        >
           <Sidebar />
         </aside>
       </div>
