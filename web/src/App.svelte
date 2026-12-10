@@ -1,6 +1,7 @@
 <script lang="ts">
   import Sidebar from './components/Sidebar.svelte';
   import Toasts from './components/Toasts.svelte';
+  import TapDebug from './components/TapDebug.svelte';
   import Chat from './routes/Chat.svelte';
   import Login from './routes/Login.svelte';
   import Setup from './routes/Setup.svelte';
@@ -18,6 +19,7 @@
 </script>
 
 <Toasts />
+<TapDebug />
 
 {#if !app.booted}
   <div class="flex h-full items-center justify-center text-muted">Loading…</div>
