@@ -15,6 +15,9 @@
 #   ./update.sh --rollback            go back to the previous version (and stay
 #                                     there until CI publishes a newer one)
 #   sudo ./update.sh --install-timer  run this script nightly via systemd
+#
+# Once the timer is installed, it runs as root and its files belong to root,
+# so run the other two with sudo as well.
 set -euo pipefail
 
 cd "$(dirname "$(readlink -f "$0")")"
@@ -60,8 +63,29 @@ EOF
   exit 0
 fi
 
+# --- run-as check ---
+# The nightly timer runs this script as root, so the files it leaves behind
+# belong to root. Run by hand as anyone else, the script would stop halfway
+# with a bare "Permission denied": say what to do up front instead.
+if [ "$(id -u)" != 0 ]; then
+  not_mine="$({
+    [ -e "$STATE_DIR" ] && find "$STATE_DIR" ! -user "$(id -u)"
+    for f in compose.yml .env.example; do [ -e "$f" ] && find "$f" ! -user "$(id -u)"; done
+  } 2>/dev/null | head -n 1 || true)"
+  if [ -n "$not_mine" ]; then
+    echo "$not_mine (and maybe more) belongs to another user: the nightly update runs as root." >&2
+    echo "Run it with sudo: sudo $0 $*" >&2
+    exit 1
+  fi
+  if ! docker info >/dev/null 2>&1; then
+    echo "Can't reach Docker as $(id -un). Run it with sudo (sudo $0 $*), or check that Docker is running." >&2
+    exit 1
+  fi
+fi
+# --- end run-as check ---
+
 mkdir -p "$STATE_DIR"
-# cugachat-rollback:<svc>          the version before the last successful update
+# cugachat-rollback:<svc>         the version before the last successful update
 # cugachat-rollback:<svc>-running  what was running when this run started
 rollback_tag() { echo "cugachat-rollback:$1"; }
 running_tag() { echo "cugachat-rollback:$1-running"; }

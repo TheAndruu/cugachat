@@ -220,9 +220,16 @@ On Linux, turn on automatic nightly updates once:
 sudo ./update.sh --install-timer
 ```
 
-Each night it downloads the latest tested version, restarts what changed, and checks that everything is healthy. If something isn't, it goes back to the previous version by itself. To go back by hand, run `./update.sh --rollback`.
+Each night it downloads the latest tested version, restarts what changed, and checks that everything is healthy. If something isn't, it goes back to the previous version by itself.
 
-On a Mac or Windows, run `./update.sh` yourself from time to time.
+The nightly update runs as root, so on Linux run it by hand with `sudo` too:
+
+```sh
+sudo ./update.sh              # update now instead of waiting for the night
+sudo ./update.sh --rollback   # go back to the previous version
+```
+
+On a Mac or Windows, run `./update.sh` yourself from time to time (no `sudo`). To go back, run `./update.sh --rollback`.
 
 ## Backups
 
