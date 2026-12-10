@@ -74,6 +74,18 @@ html,
 body {
   height: 100%;
 }
+/* An app, not a page: no double-tap or pinch zoom on any page (scrolling
+   still works, tables included; browser zoom, Cmd/Ctrl +, is unaffected).
+   iOS also needs the gesture handler in main.ts for pinch. In the base
+   layer so a touch-* utility class can still override it. */
+@layer base {
+  html,
+  body,
+  #app,
+  #app * {
+    touch-action: pan-x pan-y;
+  }
+}
 body {
   background: var(--bg);
   color: var(--text);
