@@ -5,8 +5,6 @@
   import { api } from '../lib/api';
   import { app, applyTheme } from '../lib/app.svelte';
   import type { UserSettings } from '../lib/types';
-  import { tapDebug } from '../lib/tapdebug.svelte';
-  import { copyText } from '../lib/util';
 
   let s = $state<UserSettings>({ ...app.user!.settings });
   let saving = $state(false);
@@ -109,30 +107,6 @@
         <a class="btn-outline" href="/api/export" download><Icon name="download" size={16} /> Export my chats</a>
         <button class="btn-ghost text-danger" onclick={() => app.signOut()}><Icon name="logout" size={16} /> Sign out</button>
       </div>
-    </section>
-
-    <!-- TEMPORARY: tap diagnostic, see lib/tapdebug.svelte.ts -->
-    <section class="card flex flex-col gap-3">
-      <div class="flex items-center justify-between gap-4">
-        <div>
-          <h2 class="font-semibold">Tap tester</h2>
-          <div class="text-xs text-muted">
-            Temporary. Shows a dot where each tap lands and records rotations and taps on this device.
-          </div>
-        </div>
-        <Toggle checked={tapDebug.enabled} label="Tap tester" onchange={(v) => tapDebug.setEnabled(v)} />
-      </div>
-      {#if tapDebug.enabled}
-        <div class="flex flex-wrap gap-2">
-          <button
-            class="btn-outline"
-            onclick={async () => app.toast((await copyText(tapDebug.text())) ? 'Tap log copied' : 'Copy failed', 'info')}
-          >
-            Copy tap log
-          </button>
-          <button class="btn-ghost" onclick={() => ((tapDebug.log = []), app.toast('Tap log cleared'))}>Clear log</button>
-        </div>
-      {/if}
     </section>
 
     <p class="pb-4 text-center text-xs text-muted">

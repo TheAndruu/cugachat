@@ -26,7 +26,7 @@ export function applyTheme(theme: Theme) {
 // full screen, shrinks it, and keeps the difference as a scroll. iOS still
 // draws the fixed shell in place but hit-tests it as if scrolled, so every
 // tap lands on whatever is 59px below the finger (the header can't be tapped
-// at all) until something scrolls the page back. Seen with the tap tester,
+// at all) until something scrolls the page back. Confirmed on an iPhone,
 // 2026-12-09. So put the page back at the top whenever it scrolls, except
 // while the keyboard is open: then iOS scrolls on purpose to keep the
 // focused field above the keyboard (the visual viewport is shorter than the
