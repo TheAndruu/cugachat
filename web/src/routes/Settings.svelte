@@ -79,7 +79,7 @@
           id="sp"
           class="input min-h-28 resize-y"
           bind:value={s.system_prompt}
-          placeholder="Anything the assistant should always know, e.g. 'I'm 12 and like simple explanations.'"
+          placeholder="Facts about you or how the assistant should reply, e.g. 'I'm a nurse. Keep answers short and skip the disclaimers.'"
           maxlength="8000"
         ></textarea>
         <div class="mt-2 flex justify-end">
