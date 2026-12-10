@@ -440,31 +440,6 @@
       <button class="icon-btn" onclick={() => fileInput?.click()} aria-label="Attach files" {disabled}>
         <Icon name="paperclip" />
       </button>
-      {#if sttAvailable}
-        {#if recState === 'recording'}
-          <button
-            class="flex h-9 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full bg-danger-soft px-3 text-sm text-danger"
-            onclick={stopRecording}
-            aria-label="Stop recording and transcribe"
-            title="Stop and transcribe (Esc to cancel)"
-          >
-            <span class="size-2 animate-pulse rounded-full bg-danger"></span>
-            <canvas bind:this={waveCanvas} class="h-5 w-12" aria-hidden="true"></canvas>
-            <span class="tabular-nums">{formatSeconds(elapsed)}</span>
-            <Icon name="stop" size={14} />
-          </button>
-        {:else}
-          <button
-            class="icon-btn"
-            onclick={startRecording}
-            aria-label={recState === 'transcribing' ? 'Transcribing' : 'Dictate'}
-            title={recState === 'transcribing' ? 'Transcribing…' : 'Dictate'}
-            disabled={disabled || recState === 'transcribing'}
-          >
-            <Icon name="mic" class={recState === 'transcribing' ? 'animate-pulse' : ''} />
-          </button>
-        {/if}
-      {/if}
       {#if webAvailable}
         <button
           class="flex h-9 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full px-3 text-sm transition-colors {webOn
@@ -519,6 +494,31 @@
       <div class="flex-1"></div>
       <!-- Too wide for a phone's composer row; tablets and desktops show it. -->
       <div class="hidden wide:block"><ContextMeter estimate={context} input={inputTokens} /></div>
+      {#if sttAvailable}
+        {#if recState === 'recording'}
+          <button
+            class="flex h-9 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full bg-danger-soft px-3 text-sm text-danger"
+            onclick={stopRecording}
+            aria-label="Stop recording and transcribe"
+            title="Stop and transcribe (Esc to cancel)"
+          >
+            <span class="size-2 animate-pulse rounded-full bg-danger"></span>
+            <canvas bind:this={waveCanvas} class="h-5 w-12" aria-hidden="true"></canvas>
+            <span class="tabular-nums">{formatSeconds(elapsed)}</span>
+            <Icon name="stop" size={14} />
+          </button>
+        {:else}
+          <button
+            class="icon-btn"
+            onclick={startRecording}
+            aria-label={recState === 'transcribing' ? 'Transcribing' : 'Dictate'}
+            title={recState === 'transcribing' ? 'Transcribing…' : 'Dictate'}
+            disabled={disabled || recState === 'transcribing'}
+          >
+            <Icon name="mic" class={recState === 'transcribing' ? 'animate-pulse' : ''} />
+          </button>
+        {/if}
+      {/if}
       {#if busy}
         <button class="flex size-9 shrink-0 items-center justify-center rounded-full bg-text text-bg" onclick={onStop} aria-label="Stop">
           <Icon name="stop" size={16} />
