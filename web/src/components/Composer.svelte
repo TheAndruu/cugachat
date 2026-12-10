@@ -66,6 +66,46 @@
   const shownEffort = $derived<ReasoningEffort>(effort === '' || (effort === 'none' && reasoning !== 'toggle') ? lowest : effort);
   const effortLabels: Record<ReasoningEffort, string> = { '': '', none: 'Off', low: 'Low', medium: 'Medium', high: 'High' };
 
+  const effortChoices = $derived<ReasoningEffort[]>(reasoning === 'toggle' ? ['none', 'low', 'medium', 'high'] : ['low', 'medium', 'high']);
+  let effortOpen = $state(false);
+  let effortMenu: HTMLDivElement | undefined = $state();
+  let effortButton: HTMLButtonElement | undefined = $state();
+
+  // Focus goes back to the pill, not the textarea: on a phone that would
+  // raise the keyboard just for changing the setting.
+  function closeEffort() {
+    effortOpen = false;
+    effortButton?.focus();
+  }
+
+  function pickEffort(e: ReasoningEffort) {
+    effort = e;
+    onEffort?.(e);
+    closeEffort();
+  }
+
+  // A model switch (possibly from another device) closes the menu, so it
+  // never reappears already open or keeps a stale set of choices.
+  $effect(() => {
+    void reasoning;
+    effortOpen = false;
+  });
+
+  // While the effort menu is open, a tap elsewhere or Escape closes it.
+  $effect(() => {
+    if (!effortOpen) return;
+    const outside = (e: PointerEvent) => {
+      if (effortMenu && !effortMenu.contains(e.target as Node)) effortOpen = false;
+    };
+    const esc = (e: KeyboardEvent) => e.key === 'Escape' && closeEffort();
+    window.addEventListener('pointerdown', outside);
+    window.addEventListener('keydown', esc);
+    return () => {
+      window.removeEventListener('pointerdown', outside);
+      window.removeEventListener('keydown', esc);
+    };
+  });
+
   function autosize() {
     if (!textarea) return;
     textarea.style.height = 'auto';
@@ -357,30 +397,42 @@
         </button>
       {/if}
       {#if reasoning}
-        <label
-          class="relative flex h-9 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full px-3 text-sm transition-colors {shownEffort !== lowest
-            ? 'bg-accent-soft text-accent'
-            : 'text-muted hover:bg-surface-2'}"
-          title="How much the model thinks before answering"
-        >
-          <Icon name="brain" size={17} />
-          <span>{effortLabels[shownEffort]}</span>
-          <select
-            class="absolute inset-0 cursor-pointer opacity-0"
-            aria-label="Reasoning effort"
-            value={shownEffort}
-            onchange={(e) => {
-              effort = e.currentTarget.value as ReasoningEffort;
-              onEffort?.(effort);
-            }}
+        <!-- A button menu, not a <select>: iOS Safari counts a select as a
+             second form field and shows its prev/next bar over the keyboard. -->
+        <div class="relative shrink-0" bind:this={effortMenu}>
+          <button
+            bind:this={effortButton}
+            class="flex h-9 items-center gap-1.5 whitespace-nowrap rounded-full px-3 text-sm transition-colors {shownEffort !== lowest
+              ? 'bg-accent-soft text-accent'
+              : 'text-muted hover:bg-surface-2'}"
+            title="How much the model thinks before answering"
+            aria-label="Reasoning effort: {effortLabels[shownEffort]}"
+            aria-expanded={effortOpen}
+            onclick={() => (effortOpen = !effortOpen)}
             {disabled}
           >
-            {#if reasoning === 'toggle'}<option value="none">Off</option>{/if}
-            <option value="low">Low</option>
-            <option value="medium">Medium</option>
-            <option value="high">High</option>
-          </select>
-        </label>
+            <Icon name="brain" size={17} />
+            <span>{effortLabels[shownEffort]}</span>
+          </button>
+          {#if effortOpen}
+            <div
+              class="absolute bottom-full left-0 z-20 mb-2 min-w-32 rounded-xl border border-line bg-surface p-1 shadow-lg"
+              role="group"
+              aria-label="Reasoning effort"
+            >
+              {#each effortChoices as e (e)}
+                <button
+                  class="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-sm {e === shownEffort ? 'text-accent' : 'hover:bg-surface-2'}"
+                  aria-current={e === shownEffort}
+                  onclick={() => pickEffort(e)}
+                >
+                  <span class="flex-1">{effortLabels[e]}</span>
+                  {#if e === shownEffort}<Icon name="check" size={15} />{/if}
+                </button>
+              {/each}
+            </div>
+          {/if}
+        </div>
       {/if}
       <div class="flex-1"></div>
       <!-- Too wide for a phone's composer row; tablets and desktops show it. -->
