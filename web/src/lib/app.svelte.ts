@@ -20,6 +20,36 @@ export function applyTheme(theme: Theme) {
   localStorage.setItem('theme', theme);
 }
 
+// The page itself never scrolls: #app is a fixed box that scrolls inside.
+// But the iOS home-screen app, rotating back to portrait, can leave the page
+// scrolled by the status bar's height (59px): it sizes the window to the
+// full screen, shrinks it, and keeps the difference as a scroll. iOS still
+// draws the fixed shell in place but hit-tests it as if scrolled, so every
+// tap lands on whatever is 59px below the finger (the header can't be tapped
+// at all) until something scrolls the page back. Seen with the tap tester,
+// 2026-12-09. So put the page back at the top whenever it scrolls, except
+// while the keyboard is open: then iOS scrolls on purpose to keep the
+// focused field above the keyboard (the visual viewport is shorter than the
+// layout viewport only then).
+function unstickPageScroll() {
+  const vv = window.visualViewport;
+  let queued = false;
+  const check = () => {
+    queued = false;
+    if (!window.scrollX && !window.scrollY) return;
+    const keyboardOpen = !!vv && vv.height < document.documentElement.clientHeight - 1;
+    if (!keyboardOpen) window.scrollTo(0, 0);
+  };
+  const queue = () => {
+    if (queued) return;
+    queued = true;
+    requestAnimationFrame(check);
+  };
+  window.addEventListener('scroll', queue, { passive: true });
+  vv?.addEventListener('scroll', queue);
+  vv?.addEventListener('resize', queue);
+}
+
 class AppState {
   user = $state<User | null>(null);
   models = $state<UserModel[]>([]);
@@ -48,6 +78,7 @@ class AppState {
     const closeDrawer = () => (this.sidebarOpen = false);
     if (screen.orientation) screen.orientation.addEventListener('change', closeDrawer);
     else window.addEventListener('orientationchange', closeDrawer);
+    unstickPageScroll();
     setAuthHandlers(
       () => {
         this.user = null;
