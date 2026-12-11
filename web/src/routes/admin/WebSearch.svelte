@@ -174,7 +174,7 @@
       <div>
         <h2 class="font-semibold">Read links</h2>
         <p class="mt-1 text-sm text-muted">
-          Fetch web pages pasted into messages (and let tool-capable models open search results). Private and local network addresses are always blocked.
+          Fetch web pages pasted into messages, up to 10 per message (and let tool-capable models open search results). Private and local network addresses are always blocked.
         </p>
       </div>
       <Toggle bind:checked={s.fetch_enabled} label="Read links" onchange={save} />

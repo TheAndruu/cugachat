@@ -73,7 +73,7 @@ export interface Source {
 }
 
 export interface ToolStep {
-  tool: "web_search" | "fetch_url" | "summarize" | string;
+  tool: "web_search" | "fetch_url" | "summarize" | "skip_links" | string;
   input: string;
   sources?: Source[];
   error?: string;

@@ -129,6 +129,11 @@
                     : "Summarized earlier messages to fit this model's memory")}</span
               >
             </div>
+          {:else if step.tool === 'skip_links'}
+            <div class="flex items-center gap-2 rounded-lg border border-line bg-surface px-3 py-2 text-sm text-muted">
+              <Icon name="alert" size={15} class="shrink-0" />
+              <span class="min-w-0 flex-1">Too many links to read at once: {step.input} skipped</span>
+            </div>
           {:else}
           <details class="rounded-lg border border-line bg-surface text-sm">
             <summary class="flex cursor-pointer list-none items-center gap-2 px-3 py-2 text-muted">

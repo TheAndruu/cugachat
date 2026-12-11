@@ -121,6 +121,7 @@ type harness struct {
 	fake  *fakeProvider
 	other *fakeProvider
 	token string
+	chat  *chat.Service
 }
 
 func newHarness(t *testing.T) *harness {
@@ -148,7 +149,7 @@ func newHarness(t *testing.T) *harness {
 		UploadsDir: filepath.Join(dir, "uploads"), BackupsDir: filepath.Join(dir, "backups"), DBPath: filepath.Join(dir, "t.db"),
 	}
 	s.SetSetupToken("setup-token")
-	h := &harness{t: t, srv: httptest.NewServer(s.Handler()), fake: fake, other: other}
+	h := &harness{t: t, srv: httptest.NewServer(s.Handler()), fake: fake, other: other, chat: s.Chat}
 	t.Cleanup(h.srv.Close)
 	return h
 }
@@ -368,6 +369,59 @@ func TestWebSearchToolLoop(t *testing.T) {
 	}
 	if !found {
 		t.Fatal("tool result never sent to the model")
+	}
+}
+
+// Pasted links are read up front, in order, up to a limit the user is told about.
+func TestPastedLinks(t *testing.T) {
+	h := newHarness(t)
+	h.chat.Fetcher = fetch.NewInsecureForTests()
+	site := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/page0" {
+			time.Sleep(50 * time.Millisecond) // finishes after later links
+		}
+		w.Header().Set("Content-Type", "text/plain")
+		fmt.Fprintf(w, "text of %s.", r.URL.Path)
+	}))
+	defer site.Close()
+	admin, modelID := h.setupAdmin()
+	convID := h.newChat(admin)
+	content := "compare"
+	for i := range 12 {
+		content += fmt.Sprintf(" %s/page%d", site.URL, i)
+	}
+	var sent sendResp
+	h.do(admin, "POST", "/api/conversations/"+convID+"/messages",
+		map[string]any{"content": content, "parent_id": nil, "model_id": modelID}, &sent)
+	evs := h.stream(admin, sent.AssistantMessage.ID, "")
+	var done store.Message
+	json.Unmarshal([]byte(evs[len(evs)-1].data), &done)
+	if len(done.ToolSteps) != 11 || done.ToolSteps[0].Tool != "skip_links" || done.ToolSteps[0].Input != "2" {
+		t.Fatalf("tool steps: %+v", done.ToolSteps)
+	}
+	for i, step := range done.ToolSteps[1:] {
+		if step.Input != fmt.Sprintf("%s/page%d", site.URL, i) || step.Error != "" {
+			t.Fatalf("step %d: %+v", i, step)
+		}
+	}
+	h.fake.mu.Lock()
+	defer h.fake.mu.Unlock()
+	for _, r := range h.fake.requests {
+		if r.MaxTokens > 0 { // title request
+			continue
+		}
+		text, _ := r.Messages[len(r.Messages)-1].Content.(string)
+		pos := -1
+		for i := range 10 {
+			at := strings.Index(text, fmt.Sprintf("text of /page%d.", i))
+			if at <= pos {
+				t.Fatalf("page %d missing or out of order: %q", i, text)
+			}
+			pos = at
+		}
+		if strings.Contains(text, "text of /page10.") || !strings.Contains(text, "The other 2 were not read") {
+			t.Fatalf("links past the limit: %q", text)
+		}
 	}
 }
 

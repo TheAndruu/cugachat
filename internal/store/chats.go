@@ -217,7 +217,7 @@ func (s *Store) RestoreConversation(ctx context.Context, userID int64, id string
 // --- messages ---
 
 type ToolStep struct {
-	Tool    string   `json:"tool"`  // web_search | fetch_url | summarize
+	Tool    string   `json:"tool"`  // web_search | fetch_url | summarize | skip_links (Input: how many)
 	Input   string   `json:"input"` // query or URL
 	Sources []Source `json:"sources,omitempty"`
 	Error   string   `json:"error,omitempty"`

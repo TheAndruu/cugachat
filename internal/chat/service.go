@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -171,24 +172,43 @@ func (s *Service) generate(ctx context.Context, g *Generation, p StartParams, ts
 
 	// Links pasted in the latest message are fetched up front: the user
 	// clearly wants the model to read them.
-	var fetched []string
+	gate := newFetchGate()
+	var jobs []toolJob
+	var pages []*fetch.Page
+	skipped := 0
 	if sys.FetchEnabled {
-		for _, u := range extractURLs(lastUser.Content, 3) {
-			step, text := s.runFetch(ctx, u)
-			s.addStep(g, ts, step)
-			if text != "" {
-				fetched = append(fetched, text)
-			}
+		links := extractURLs(lastUser.Content)
+		if len(links) > maxPastedLinks {
+			skipped = len(links) - maxPastedLinks
+			links = links[:maxPastedLinks]
+			s.addStep(g, ts, store.ToolStep{Tool: "skip_links", Input: strconv.Itoa(skipped)})
+		}
+		pages = make([]*fetch.Page, len(links))
+		for i, u := range links {
+			jobs = append(jobs, toolJob{parallel: true, run: func() toolResult {
+				step, page := s.runFetch(ctx, gate, u)
+				pages[i] = page
+				return toolResult{step: step}
+			}})
 		}
 	}
 	if webOn && !useTools {
 		// The model can't call tools, so search once on its behalf.
 		q := searchQueryFrom(lastUser.Content)
-		step, text := s.runSearch(ctx, sys, q)
-		s.addStep(g, ts, step)
-		if text != "" {
-			extraSystem = append(extraSystem, "Web search results for the user's latest message (cite as [n] with links where relevant):\n\n"+text)
+		jobs = append(jobs, toolJob{run: func() toolResult {
+			step, text := s.runSearch(ctx, sys, q)
+			return toolResult{step, text}
+		}})
+	}
+	runJobs(jobs, func(_ int, r toolResult) {
+		s.addStep(g, ts, r.step)
+		if r.text != "" {
+			extraSystem = append(extraSystem, "Web search results for the user's latest message (cite as [n] with links where relevant):\n\n"+r.text)
 		}
+	})
+	fetched := pastedPages(pages, p.Model.ContextLength)
+	if skipped > 0 {
+		fetched = append(fetched, fmt.Sprintf("[Note from the chat app: only the first %d links in this message were opened. The other %d were not read.]", maxPastedLinks, skipped))
 	}
 
 	items := s.historyItems(p, history, fetched, true)
@@ -285,14 +305,20 @@ func (s *Service) generate(ctx context.Context, g *Generation, p StartParams, ts
 			break
 		}
 		msgs = append(msgs, provider.Message{Role: "assistant", Content: res.Content, ToolCalls: res.ToolCalls})
+		jobs := make([]toolJob, len(res.ToolCalls))
 		for i, call := range res.ToolCalls {
-			step, text := s.runTool(ctx, sys, call)
-			s.addStep(g, ts, step)
-			if round+1 >= maxRounds && i == len(res.ToolCalls)-1 {
-				text += "\n\n" + lastToolRoundNote
-			}
-			msgs = append(msgs, provider.Message{Role: "tool", ToolCallID: call.ID, Content: text})
+			jobs[i] = toolJob{parallel: call.Function.Name == "fetch_url", run: func() toolResult {
+				step, text := s.runTool(ctx, sys, gate, call)
+				return toolResult{step, text}
+			}}
 		}
+		runJobs(jobs, func(i int, r toolResult) {
+			s.addStep(g, ts, r.step)
+			if round+1 >= maxRounds && i == len(jobs)-1 {
+				r.text += "\n\n" + lastToolRoundNote
+			}
+			msgs = append(msgs, provider.Message{Role: "tool", ToolCallID: res.ToolCalls[i].ID, Content: r.text})
+		})
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
@@ -444,7 +470,8 @@ func (s *Service) userMessage(m *store.Message, text string, withImages, loadIma
 
 var urlRe = regexp.MustCompile(`https?://[^\s<>()"'\x60\]\[]+`)
 
-func extractURLs(text string, max int) []string {
+// extractURLs returns the distinct links in text, in order.
+func extractURLs(text string) []string {
 	var out []string
 	seen := map[string]bool{}
 	for _, u := range urlRe.FindAllString(text, -1) {
@@ -452,9 +479,6 @@ func extractURLs(text string, max int) []string {
 		if !seen[u] {
 			seen[u] = true
 			out = append(out, u)
-		}
-		if len(out) >= max {
-			break
 		}
 	}
 	return out
@@ -487,7 +511,7 @@ func toolDefs(fetchEnabled bool) []provider.Tool {
 	return tools
 }
 
-func (s *Service) runTool(ctx context.Context, sys store.SystemSettings, call provider.ToolCall) (store.ToolStep, string) {
+func (s *Service) runTool(ctx context.Context, sys store.SystemSettings, gate *fetchGate, call provider.ToolCall) (store.ToolStep, string) {
 	var args struct {
 		Query string `json:"query"`
 		URL   string `json:"url"`
@@ -502,11 +526,11 @@ func (s *Service) runTool(ctx context.Context, sys store.SystemSettings, call pr
 		if !sys.FetchEnabled {
 			return store.ToolStep{Tool: "fetch_url", Input: args.URL, Error: "disabled"}, "Error: fetching is disabled."
 		}
-		step, text := s.runFetch(ctx, args.URL)
-		if text == "" {
-			text = "Error: " + step.Error
+		step, page := s.runFetch(ctx, gate, args.URL)
+		if page == nil {
+			return step, "Error: " + step.Error
 		}
-		return step, text
+		return step, formatPage(page)
 	}
 	return store.ToolStep{Tool: call.Function.Name, Error: "unknown tool"}, "Error: unknown tool."
 }
@@ -524,19 +548,48 @@ func (s *Service) runSearch(ctx context.Context, sys store.SystemSettings, q str
 	return step, search.Format(results)
 }
 
-func (s *Service) runFetch(ctx context.Context, u string) (store.ToolStep, string) {
+// runFetch reads a page once gate allows it; the page is nil if that failed.
+func (s *Service) runFetch(ctx context.Context, gate *fetchGate, u string) (store.ToolStep, *fetch.Page) {
 	step := store.ToolStep{Tool: "fetch_url", Input: u}
+	leave, err := gate.enter(ctx, u)
+	if err != nil {
+		step.Error = err.Error()
+		return step, nil
+	}
+	defer leave()
 	page, err := s.Fetcher.Fetch(ctx, u)
 	if err != nil {
 		step.Error = err.Error()
-		return step, ""
+		return step, nil
 	}
 	title := page.Title
 	if title == "" {
 		title = page.URL
 	}
 	step.Sources = []store.Source{{Title: title, URL: page.URL}}
-	return step, fmt.Sprintf("<webpage url=%q title=%q>\n%s\n</webpage>", page.URL, page.Title, page.Content)
+	return step, page
+}
+
+func formatPage(page *fetch.Page) string {
+	return fmt.Sprintf("<webpage url=%q title=%q>\n%s\n</webpage>", page.URL, page.Title, page.Content)
+}
+
+// pastedPages formats the pages that loaded (the rest are nil), shortening
+// them so that together they use at most about half the context budget.
+func pastedPages(pages []*fetch.Page, contextLen int) []string {
+	var loaded []*fetch.Page
+	for _, page := range pages {
+		if page != nil {
+			loaded = append(loaded, page)
+		}
+	}
+	var out []string
+	for _, page := range loaded {
+		// ≈4 characters per token, as in estimateTokens.
+		page.Content = textextract.Truncate(page.Content, contextBudget(contextLen)/2*4/len(loaded))
+		out = append(out, formatPage(page))
+	}
+	return out
 }
 
 // --- titles ---
