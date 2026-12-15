@@ -113,7 +113,8 @@ jobs:
   # Merges Dependabot's patch, minor and digest updates once every check above
   # has passed. This replaces GitHub's auto-merge and branch protection, which
   # private repos on GitHub Free don't have. If any check fails, this job is
-  # skipped and the PR waits for you. Major version bumps always wait for you.
+  # skipped and the PR waits for you. Major version bumps always wait for you
+  # (the job still passes, with a notice saying which update was held back).
   # Merges made with GITHUB_TOKEN don't start release.yml; its nightly run
   # releases them.
   automerge:
@@ -126,8 +127,23 @@ jobs:
     steps:
       - id: meta
         uses: dependabot/fetch-metadata@v3
-      - if: steps.meta.outputs.update-type != 'version-update:semver-major'
-        run: gh pr merge --squash "$PR_URL"
+      # fetch-metadata calls a Docker digest refresh (same tag, new image) major:
+      # it compares the old digest, `454d0b0` with backticks, against the tag,
+      # 26-alpine. So each dependency is checked here, and a major whose old
+      # version is a digest is let through. A tag change (26-alpine to
+      # 28-alpine) still counts as major and waits.
+      - name: Merge unless an update is a major version bump
+        run: |
+          majors=$(jq -r '.[]
+            | select(.updateType == "version-update:semver-major")
+            | select((.packageEcosystem == "docker" and (.prevVersion | startswith("`"))) | not)
+            | "\(.dependencyName) \(.prevVersion) -> \(.newVersion)"' <<<"$DEPS")
+          if [ -n "$majors" ]; then
+            echo "::notice::Major version bump, left for review: $majors"
+            exit 0
+          fi
+          gh pr merge --squash "$PR_URL"
         env:
+          DEPS: ${{ steps.meta.outputs.updated-dependencies-json }}
           PR_URL: ${{ github.event.pull_request.html_url }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
