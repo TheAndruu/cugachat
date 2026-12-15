@@ -20,6 +20,7 @@
     disabled = false,
     sttAvailable = false,
     sttMaxSeconds = 120,
+    placeholder = 'Message',
     onSend,
     onStop,
   }: {
@@ -34,6 +35,7 @@
     disabled?: boolean;
     sttAvailable?: boolean;
     sttMaxSeconds?: number;
+    placeholder?: string;
     onSend: (content: string, attachments: Attachment[]) => Promise<boolean>;
     onStop: () => void;
   } = $props();
@@ -420,7 +422,7 @@
       onkeydown={onKeydown}
       onpaste={onPaste}
       rows="1"
-      placeholder={disabled ? 'No models available yet' : 'Message'}
+      placeholder={disabled ? 'No models available yet' : placeholder}
       {disabled}
       class="block max-h-[40vh] w-full resize-none bg-transparent px-4 pb-1 pt-3 text-base leading-relaxed outline-none placeholder:text-muted"
     ></textarea>

@@ -1,4 +1,5 @@
 import { api, ApiError, setAuthHandlers } from './api';
+import { SvelteSet } from 'svelte/reactivity';
 import { router } from './router.svelte';
 import type { Config, Conversation, Folder, User, UserModel } from './types';
 
@@ -55,6 +56,8 @@ class AppState {
   models = $state<UserModel[]>([]);
   folders = $state<Folder[]>([]);
   conversations = $state<Conversation[]>([]);
+  /** Chats renamed, pinned or moved this session: the sidebar keeps listing them. */
+  changedChats = new SvelteSet<string>();
   config = $state<Config | null>(null);
   booted = $state(false);
   sidebarOpen = $state(false);
@@ -141,6 +144,7 @@ class AppState {
     this.user = null;
     this.conversations = [];
     this.folders = [];
+    this.changedChats.clear();
     router.go('/login', { replace: true });
   }
 

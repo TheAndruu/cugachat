@@ -7,6 +7,7 @@
   import ChangePassword from './routes/ChangePassword.svelte';
   import Settings from './routes/Settings.svelte';
   import Trash from './routes/Trash.svelte';
+  import Folders from './routes/Folders.svelte';
   import Admin from './routes/Admin.svelte';
   import { app } from './lib/app.svelte';
   import { link, router } from './lib/router.svelte';
@@ -45,8 +46,12 @@
       </div>
     {/if}
     <main class="min-w-0 flex-1">
-      {#if r.name === 'chat'}
-        <Chat id={r.id} />
+      <!-- One branch for both, so the folder page's Chat carries on as the
+           new chat when its first message moves the URL to /c/:id. -->
+      {#if r.name === 'chat' || r.name === 'folder'}
+        <Chat id={r.name === 'chat' ? r.id : undefined} folderId={r.name === 'folder' ? r.id : undefined} />
+      {:else if r.name === 'folders'}
+        <Folders />
       {:else if r.name === 'settings'}
         <Settings />
       {:else if r.name === 'trash'}

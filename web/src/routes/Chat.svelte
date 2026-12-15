@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onDestroy, tick } from 'svelte';
   import Composer from '../components/Composer.svelte';
+  import FolderChats from '../components/FolderChats.svelte';
   import Icon from '../components/Icon.svelte';
   import MessageView from '../components/MessageView.svelte';
   import Markdown from '../components/Markdown.svelte';
@@ -11,9 +12,11 @@
   import { link, router } from '../lib/router.svelte';
   import { deepestLeaf, defaultLeaf, pathTo, siblings } from '../lib/tree';
   import { canRecord } from '../lib/recorder';
-  import type { Attachment, ContextEstimate, Conversation, Message, ReasoningEffort, Summary, ToolStep } from '../lib/types';
+  import type { Attachment, ContextEstimate, Conversation, Folder, Message, ReasoningEffort, Summary, ToolStep } from '../lib/types';
 
-  let { id }: { id?: string } = $props();
+  // With folderId and no id: the folder's page, a new chat that is saved in
+  // the folder, with the folder's chats listed above the composer.
+  let { id, folderId }: { id?: string; folderId?: number } = $props();
 
   let conv = $state<Conversation | null>(null);
   let messages = $state<Message[]>([]);
@@ -47,6 +50,28 @@
   const webAvailable = $derived(!!app.config?.web_search_enabled);
   const sttAvailable = $derived(!!app.config?.stt_enabled && canRecord());
   const composerDisabled = $derived(app.models.length === 0 || !!conv?.deleted_at);
+  const folder = $derived(folderId === undefined ? undefined : app.folders.find((f) => f.id === folderId));
+  const folderMissing = $derived(!id && folderId !== undefined && !folder);
+  // The open chat's folder, shown in the header. Read from the chat list,
+  // which the options menu updates, so a move while the chat is open shows.
+  const chatFolder = $derived.by(() => {
+    if (!id || !conv) return undefined;
+    const listed = app.conversations.find((c) => c.id === conv!.id);
+    const fid = listed ? listed.folder_id : conv.folder_id;
+    return fid === null ? undefined : app.folders.find((f) => f.id === fid);
+  });
+  // The header's new chat button stays in the folder being looked at: from
+  // a chat in a folder, or the folder's own page, it starts one there.
+  const newChatFolder = $derived(chatFolder ?? (id ? undefined : folder));
+  const newChatHref = $derived(newChatFolder ? '/folders/' + newChatFolder.id : '/');
+  function onNewChat(e: MouseEvent) {
+    if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+    e.preventDefault();
+    // Already on that new chat page: nothing to navigate to, so go to the box.
+    // (Compared by route, not path: /folders/5/ is the same page as /folders/5.)
+    if (!id && newChatFolder?.id === folderId) composer?.focus();
+    else router.go(newChatHref);
+  }
 
   // --- context estimate for the meter in the composer ---
   let contextEst = $state<ContextEstimate | null>(null);
@@ -79,12 +104,12 @@
   let dragging = $state(false);
   const hasFiles = (e: DragEvent) => !!e.dataTransfer?.types.includes('Files');
   function onDragEnter(e: DragEvent) {
-    if (!hasFiles(e) || composerDisabled || notFound) return;
+    if (!hasFiles(e) || composerDisabled || notFound || folderMissing) return;
     dragDepth++;
     dragging = true;
   }
   function onDragOver(e: DragEvent) {
-    if (!hasFiles(e) || composerDisabled || notFound) return;
+    if (!hasFiles(e) || composerDisabled || notFound || folderMissing) return;
     e.preventDefault();
     e.dataTransfer!.dropEffect = 'copy';
   }
@@ -99,7 +124,7 @@
     dragDepth = 0;
     dragging = false;
     const files = e.dataTransfer?.files;
-    if (files?.length && !composerDisabled && !notFound) {
+    if (files?.length && !composerDisabled && !notFound && !folderMissing) {
       composer?.addFiles(files);
       composer?.focus();
     }
@@ -395,7 +420,7 @@
   // --- actions ---
   async function ensureConversation(): Promise<Conversation> {
     if (conv) return conv;
-    const c = await api.post<Conversation>('/api/conversations', { model_id: modelId });
+    const c = await api.post<Conversation>('/api/conversations', { model_id: modelId, folder_id: folder?.id ?? null });
     conv = c;
     app.upsertConversation(c);
     router.go('/c/' + c.id);
@@ -464,6 +489,21 @@
   }
 </script>
 
+{#snippet folderChip(f: Folder)}
+  <!-- Under the model name on a phone, a pill beside it on a wide screen. -->
+  <a
+    href={'/folders/' + f.id}
+    use:link
+    class="-mt-1.5 inline-flex min-w-0 max-w-[60vw] items-center gap-1 rounded-full px-2 py-0.5 text-xs font-medium text-accent hover:bg-accent-soft
+      wide:ml-1 wide:mt-0 wide:max-w-xs wide:bg-accent-soft wide:px-2.5 wide:py-1 wide:hover:text-text"
+    title="In folder {f.name}: open the folder"
+  >
+    <Icon name="folder" size={13} class="shrink-0" />
+    <span class="truncate">{f.name}</span>
+    <Icon name="chevron" size={12} class="shrink-0 opacity-70" />
+  </a>
+{/snippet}
+
 <div
   class="relative flex h-full flex-col"
   ondragenter={onDragEnter}
@@ -483,12 +523,15 @@
   {/if}
   <header class="safe-top flex shrink-0 items-center gap-1 border-b border-line bg-bg px-2 py-1.5 wide:border-transparent">
     <button class="header-btn wide:hidden" onclick={() => (app.sidebarOpen = true)} aria-label="Open menu"><Icon name="menu" /></button>
-    <div class="flex min-w-0 flex-1 justify-center wide:justify-start">
+    <div class="flex min-w-0 flex-1 flex-col items-center wide:flex-row wide:justify-start">
       {#if app.models.length}
         <div class="flex min-w-0 max-w-[70vw] wide:max-w-md"><ModelPicker models={app.models} bind:value={modelId} /></div>
       {/if}
+      {#if chatFolder}{@render folderChip(chatFolder)}{/if}
     </div>
-    <a href="/" use:link class="header-btn wide:hidden" aria-label="New chat"><Icon name="plus" /></a>
+    <a href={newChatHref} onclick={onNewChat} class="header-btn wide:hidden" aria-label={newChatFolder ? `New chat in ${newChatFolder.name}` : 'New chat'}>
+      <Icon name="plus" />
+    </a>
   </header>
 
   <div bind:this={scroller} onscroll={onScroll} class="min-h-0 flex-1 overflow-y-auto scroll-thin">
@@ -497,6 +540,13 @@
         <p class="text-muted">This chat doesn't exist or was deleted.</p>
         <a href="/" use:link class="btn-outline">Start a new chat</a>
       </div>
+    {:else if folderMissing}
+      <div class="flex h-full flex-col items-center justify-center gap-3 p-6 text-center">
+        <p class="text-muted">This folder doesn't exist or was deleted.</p>
+        <a href="/folders" use:link class="btn-outline">All folders</a>
+      </div>
+    {:else if !id && folder && messages.length === 0}
+      <FolderChats {folder} />
     {:else if !id && messages.length === 0}
       <div class="flex h-full flex-col items-center justify-center gap-2 p-6 text-center">
         <div class="mb-2 flex size-12 items-center justify-center rounded-2xl bg-accent-soft text-accent">
@@ -552,7 +602,7 @@
     {/if}
   </div>
 
-  {#if !notFound}
+  {#if !notFound && !folderMissing}
     <Composer
       bind:this={composer}
       {busy}
@@ -566,6 +616,7 @@
       disabled={composerDisabled}
       {sttAvailable}
       sttMaxSeconds={app.config?.stt_max_seconds ?? 120}
+      placeholder={folder && !id ? `New chat in ${folder.name}` : 'Message'}
       onSend={(c, a) => send(c, a)}
       onStop={stop}
     />

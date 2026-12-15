@@ -1,38 +1,30 @@
 <script lang="ts">
+  import ChatActions from './ChatActions.svelte';
   import Icon from './Icon.svelte';
-  import Sheet from './Sheet.svelte';
   import { api } from '../lib/api';
   import { app } from '../lib/app.svelte';
   import { link, router } from '../lib/router.svelte';
-  import type { Conversation, Folder, SearchHit } from '../lib/types';
-  import { SvelteSet } from 'svelte/reactivity';
+  import type { Conversation, SearchHit } from '../lib/types';
   import { dayGroup, snippetHtml } from '../lib/util';
 
   let query = $state('');
   let hits = $state<SearchHit[] | null>(null);
   let searchTimer: ReturnType<typeof setTimeout> | undefined;
-  let collapsed = $state<Record<number, boolean>>(JSON.parse(localStorage.getItem('collapsedFolders') || '{}'));
 
-  // action sheets
-  let actionConv = $state<Conversation | null>(null);
-  let actionOpen = $state(false);
-  let renameValue = $state('');
-  let mode = $state<'menu' | 'rename' | 'move'>('menu');
-  let folderSheet = $state(false);
-  let folderEditing = $state<Folder | null>(null);
-  let folderName = $state('');
+  let actions: ReturnType<typeof ChatActions> | undefined = $state();
 
   const activeId = $derived(router.route.name === 'chat' ? router.route.id : undefined);
+  const onFolders = $derived(router.route.name === 'folders' || router.route.name === 'folder');
   const pinned = $derived(app.conversations.filter((c) => c.pinned));
   const unfiled = $derived(app.conversations.filter((c) => !c.pinned && c.folder_id === null));
   // Only the most recent loose chats are listed, to keep the list short;
-  // older ones are found with search. Pinned and foldered chats are always
-  // listed, and so are the open chat and any chat changed here this session:
-  // pinning or moving keeps a chat's place by date, so an old chat taken out
-  // of a folder would otherwise vanish right after the move.
+  // older ones are found with search. Chats in folders are on the Folders
+  // page instead. Pinned chats are always listed, and so are the open chat
+  // and any chat changed from a chat's options this session: pinning or
+  // moving keeps a chat's place by date, so an old chat unpinned or taken out
+  // of a folder would otherwise vanish right after.
   const RECENT_LIMIT = 20;
-  const kept = new SvelteSet<string>();
-  const shown = $derived(unfiled.filter((c, i) => i < RECENT_LIMIT || c.id === activeId || kept.has(c.id)));
+  const shown = $derived(unfiled.filter((c, i) => i < RECENT_LIMIT || c.id === activeId || app.changedChats.has(c.id)));
   const groups = $derived.by(() => {
     const out: { label: string; items: Conversation[] }[] = [];
     for (const c of shown) {
@@ -42,15 +34,6 @@
       else out.push({ label, items: [c] });
     }
     return out;
-  });
-  const byFolder = $derived.by(() => {
-    const m = new Map<number, Conversation[]>();
-    for (const c of app.conversations) {
-      if (c.pinned || c.folder_id === null) continue;
-      if (!m.has(c.folder_id)) m.set(c.folder_id, []);
-      m.get(c.folder_id)!.push(c);
-    }
-    return m;
   });
 
   function onSearch() {
@@ -77,75 +60,6 @@
     router.go('/c/' + h.conversation_id);
     close();
   }
-
-  function toggleFolder(id: number) {
-    collapsed[id] = !collapsed[id];
-    localStorage.setItem('collapsedFolders', JSON.stringify(collapsed));
-  }
-
-  function openActions(c: Conversation) {
-    actionConv = c;
-    renameValue = c.title;
-    mode = 'menu';
-    actionOpen = true;
-  }
-
-  async function patch(body: Record<string, unknown>) {
-    if (!actionConv) return;
-    try {
-      const c = await api.patch<Conversation>(`/api/conversations/${actionConv.id}`, body);
-      app.upsertConversation(c);
-      kept.add(c.id);
-      actionOpen = false;
-    } catch (e) {
-      app.error(e);
-    }
-  }
-
-  async function trash() {
-    if (!actionConv) return;
-    const id = actionConv.id;
-    try {
-      await api.del(`/api/conversations/${id}`);
-      app.conversations = app.conversations.filter((c) => c.id !== id);
-      actionOpen = false;
-      app.toast('Moved to trash. It will be deleted in 30 days.');
-      if (activeId === id) router.go('/');
-    } catch (e) {
-      app.error(e);
-    }
-  }
-
-  function newFolder() {
-    folderEditing = null;
-    folderName = '';
-    folderSheet = true;
-  }
-  function editFolder(f: Folder) {
-    folderEditing = f;
-    folderName = f.name;
-    folderSheet = true;
-  }
-  async function saveFolder() {
-    try {
-      if (folderEditing) await api.patch(`/api/folders/${folderEditing.id}`, { name: folderName });
-      else await api.post('/api/folders', { name: folderName });
-      await app.refreshFolders();
-      folderSheet = false;
-    } catch (e) {
-      app.error(e);
-    }
-  }
-  async function deleteFolder() {
-    if (!folderEditing || !confirm(`Delete folder “${folderEditing.name}”? Its chats are kept and moved out of the folder.`)) return;
-    try {
-      await api.del(`/api/folders/${folderEditing.id}`);
-      await Promise.all([app.refreshFolders(), app.refreshConversations()]);
-      folderSheet = false;
-    } catch (e) {
-      app.error(e);
-    }
-  }
 </script>
 
 {#snippet convRow(c: Conversation)}
@@ -155,7 +69,7 @@
     </a>
     <button
       class="icon-btn size-8 opacity-100 sm:opacity-0 sm:group-hover:opacity-100 {activeId === c.id ? 'sm:opacity-100' : ''}"
-      onclick={() => openActions(c)}
+      onclick={() => actions?.show(c)}
       aria-label="Chat options"
     >
       <Icon name="dots" size={18} />
@@ -192,35 +106,21 @@
             </button>
           {/each}
         {:else}
+          <a
+            href="/folders"
+            use:link
+            onclick={close}
+            class="mt-1 flex items-center gap-3 rounded-lg px-3 py-2 text-sm {onFolders ? 'bg-surface-3' : 'hover:bg-surface-2'}"
+          >
+            <Icon name="folder" size={18} class="text-muted" />
+            <span class="flex-1">Folders</span>
+            {#if app.folders.length}<span class="text-xs text-muted">{app.folders.length}</span>{/if}
+          </a>
+
           {#if pinned.length}
-            <div class="px-3 pb-1 pt-3 text-xs font-medium text-muted">Pinned</div>
+            <div class="px-3 pb-1 pt-4 text-xs font-medium text-muted">Pinned</div>
             {#each pinned as c (c.id)}{@render convRow(c)}{/each}
           {/if}
-
-          <div class="flex items-center justify-between pl-3 pt-3">
-            <span class="text-xs font-medium text-muted">Folders</span>
-            <button class="icon-btn size-8" onclick={newFolder} aria-label="New folder" title="New folder">
-              <Icon name="folder-plus" size={17} />
-            </button>
-          </div>
-          {#each app.folders as f (f.id)}
-            <div class="group mt-1 flex items-center rounded-lg hover:bg-surface-2">
-              <button class="flex min-w-0 flex-1 items-center gap-2 py-2 pl-3 text-left text-sm font-medium" onclick={() => toggleFolder(f.id)}>
-                <Icon name={collapsed[f.id] ? 'chevron' : 'chevron-down'} size={14} class="text-muted" />
-                <Icon name="folder" size={16} class="text-muted" />
-                <span class="truncate">{f.name}</span>
-                <span class="text-xs font-normal text-muted">{byFolder.get(f.id)?.length ?? 0}</span>
-              </button>
-              <button class="icon-btn size-8 sm:opacity-0 sm:group-hover:opacity-100" onclick={() => editFolder(f)} aria-label="Folder options">
-                <Icon name="dots" size={18} />
-              </button>
-            </div>
-            {#if !collapsed[f.id]}
-              <div class="ml-4 border-l border-line pl-1">
-                {#each byFolder.get(f.id) ?? [] as c (c.id)}{@render convRow(c)}{/each}
-              </div>
-            {/if}
-          {/each}
 
           {#each groups as g (g.label)}
             <div class="px-3 pb-1 pt-4 text-xs font-medium text-muted">{g.label}</div>
@@ -258,73 +158,4 @@
   </div>
 </nav>
 
-<Sheet bind:open={actionOpen} title={mode === 'rename' ? 'Rename chat' : mode === 'move' ? 'Move to folder' : actionConv?.title || 'Chat'}>
-  {#if actionConv}
-    {#if mode === 'menu'}
-      <div class="flex flex-col">
-        <button class="flex items-center gap-3 rounded-lg px-3 py-3 text-left hover:bg-surface-2" onclick={() => (mode = 'rename')}>
-          <Icon name="edit" size={18} /> Rename
-        </button>
-        <button class="flex items-center gap-3 rounded-lg px-3 py-3 text-left hover:bg-surface-2" onclick={() => patch({ pinned: !actionConv!.pinned })}>
-          <Icon name="pin" size={18} /> {actionConv.pinned ? 'Unpin' : 'Pin'}
-        </button>
-        <button class="flex items-center gap-3 rounded-lg px-3 py-3 text-left hover:bg-surface-2" onclick={() => (mode = 'move')}>
-          <Icon name="folder" size={18} /> Move to folder
-        </button>
-        <button class="flex items-center gap-3 rounded-lg px-3 py-3 text-left text-danger hover:bg-danger-soft" onclick={trash}>
-          <Icon name="trash" size={18} /> Delete
-        </button>
-      </div>
-    {:else if mode === 'rename'}
-      <form
-        onsubmit={(e) => {
-          e.preventDefault();
-          patch({ title: renameValue });
-        }}
-      >
-        <!-- svelte-ignore a11y_autofocus -->
-        <input class="input" bind:value={renameValue} autofocus maxlength="120" />
-        <div class="mt-3 flex justify-end gap-2">
-          <button type="button" class="btn-ghost" onclick={() => (mode = 'menu')}>Back</button>
-          <button class="btn-primary">Save</button>
-        </div>
-      </form>
-    {:else}
-      <div class="flex flex-col">
-        <button class="flex items-center gap-3 rounded-lg px-3 py-3 text-left hover:bg-surface-2" onclick={() => patch({ folder_id: 0 })}>
-          <Icon name="x" size={18} /> No folder
-          {#if actionConv.folder_id === null}<Icon name="check" size={16} class="ml-auto text-accent" />{/if}
-        </button>
-        {#each app.folders as f (f.id)}
-          <button class="flex items-center gap-3 rounded-lg px-3 py-3 text-left hover:bg-surface-2" onclick={() => patch({ folder_id: f.id })}>
-            <Icon name="folder" size={18} /> {f.name}
-            {#if actionConv.folder_id === f.id}<Icon name="check" size={16} class="ml-auto text-accent" />{/if}
-          </button>
-        {/each}
-        {#if app.folders.length === 0}
-          <p class="px-3 py-2 text-sm text-muted">No folders yet. Create one with the folder button at the top of the sidebar.</p>
-        {/if}
-      </div>
-    {/if}
-  {/if}
-</Sheet>
-
-<Sheet bind:open={folderSheet} title={folderEditing ? 'Edit folder' : 'New folder'}>
-  <form
-    onsubmit={(e) => {
-      e.preventDefault();
-      saveFolder();
-    }}
-  >
-    <!-- svelte-ignore a11y_autofocus -->
-    <input class="input" bind:value={folderName} placeholder="Folder name" maxlength="60" autofocus />
-    <div class="mt-3 flex items-center gap-2">
-      {#if folderEditing}
-        <button type="button" class="btn-ghost text-danger" onclick={deleteFolder}>Delete</button>
-      {/if}
-      <div class="flex-1"></div>
-      <button type="button" class="btn-ghost" onclick={() => (folderSheet = false)}>Cancel</button>
-      <button class="btn-primary" disabled={!folderName.trim()}>Save</button>
-    </div>
-  </form>
-</Sheet>
+<ChatActions bind:this={actions} />
