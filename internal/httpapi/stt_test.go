@@ -128,7 +128,7 @@ func TestSpeechToText(t *testing.T) {
 	if code := h.do(admin, "PUT", "/api/admin/stt/key", map[string]string{"api_key": "short"}, nil); code != 400 {
 		t.Fatalf("short key: %d", code)
 	}
-	if code := h.do(admin, "PUT", "/api/admin/stt/key", map[string]string{"api_key": "stt-key-5678"}, &ks); code != 200 || !ks.Configured || ks.Last4 != "5678" {
+	if code := h.do(admin, "PUT", "/api/admin/stt/key", map[string]string{"api_key": "stt-key-5678", "base_url": base}, &ks); code != 200 || !ks.Configured || ks.Last4 != "5678" {
 		t.Fatalf("save key: %d %+v", code, ks)
 	}
 	var st store.SystemSettings

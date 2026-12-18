@@ -189,6 +189,8 @@ export interface SpeechKeyStatus {
   configured: boolean;
   last4?: string;
   updated_at?: number;
+  /** The only server the key is sent to. */
+  server?: string;
 }
 
 export interface UsageRow {

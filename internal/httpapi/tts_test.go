@@ -16,8 +16,18 @@ import (
 // post sends JSON and returns the raw reply, for endpoints that answer with audio.
 func (h *harness) post(c *http.Client, path string, body any) (int, string, string) {
 	h.t.Helper()
+	return h.raw(c, "POST", path, body)
+}
+
+func (h *harness) putRaw(c *http.Client, path string, body any) (int, string, string) {
+	h.t.Helper()
+	return h.raw(c, "PUT", path, body)
+}
+
+func (h *harness) raw(c *http.Client, method, path string, body any) (int, string, string) {
+	h.t.Helper()
 	b, _ := json.Marshal(body)
-	req, _ := http.NewRequest("POST", h.srv.URL+path, bytes.NewReader(b))
+	req, _ := http.NewRequest(method, h.srv.URL+path, bytes.NewReader(b))
 	req.Header.Set("X-CugaChat", "1")
 	resp, err := c.Do(req)
 	if err != nil {
@@ -100,7 +110,7 @@ func TestTextToSpeech(t *testing.T) {
 
 	// Save. The key is never returned and is separate from the other one.
 	var ks speechKeyStatus
-	if code := h.do(admin, "PUT", "/api/admin/tts/key", map[string]string{"api_key": "tts-key-5678"}, &ks); code != 200 || ks.Last4 != "5678" {
+	if code := h.do(admin, "PUT", "/api/admin/tts/key", map[string]string{"api_key": "tts-key-5678", "base_url": base}, &ks); code != 200 || ks.Last4 != "5678" {
 		t.Fatalf("save key: %d %+v", code, ks)
 	}
 	h.do(admin, "GET", "/api/admin/stt/key", nil, &ks)

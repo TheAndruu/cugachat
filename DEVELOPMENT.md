@@ -131,6 +131,7 @@ Admins can turn on a microphone button in the composer under **Admin → Speech*
 **Test** transcribes a short built-in clip (`internal/stt/sample.wav`) using the settings on screen, before they are saved.
 
 - **Audio goes through CugaChat.** The browser posts the recording to `POST /api/stt/transcribe`, and the server forwards it with the key. Browsers never see the key or the speech server, and the CSP stays `connect-src 'self'`.
+- **A saved key stays with its server.** It's tied to the scheme, host and port it was saved for. To point the base URL at another server, an admin must enter the key again or remove it, so changing the URL can't be used to get at the key. Text to speech works the same way.
 - **Nothing is stored or logged.** Audio and transcripts are not kept; only sizes and timings are logged.
 - **HTTPS is required.** Browsers allow the microphone only over HTTPS or on localhost. On a plain-HTTP LAN address the button stays hidden. `Permissions-Policy` allows `microphone=(self)`.
 

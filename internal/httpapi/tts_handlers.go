@@ -45,9 +45,9 @@ func (s *Server) speak(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "that's too much text to read at once (max "+strconv.Itoa(tts.MaxInputChars)+" characters)")
 		return
 	}
-	key, err := s.speechKey(r.Context(), store.TTSKey)
+	key, err := s.speechKey(r.Context(), store.TTSKey, st, st.TTSBaseURL)
 	if err != nil {
-		s.internalError(w, r, err)
+		s.speechKeyError(w, r, err)
 		return
 	}
 	c := &tts.Client{BaseURL: st.TTSBaseURL, APIKey: key}
@@ -97,6 +97,7 @@ func (s *Server) ttsSetup(w http.ResponseWriter, r *http.Request) (st store.Syst
 		s.internalError(w, r, err)
 		return st, "", false
 	}
+	saved := st
 	if o.BaseURL = strings.TrimRight(strings.TrimSpace(o.BaseURL), "/"); o.BaseURL != "" {
 		st.TTSBaseURL = o.BaseURL
 	}
@@ -114,8 +115,8 @@ func (s *Server) ttsSetup(w http.ResponseWriter, r *http.Request) (st store.Syst
 		return st, "", false
 	}
 	if key = strings.TrimSpace(o.APIKey); key == "" {
-		if key, err = s.speechKey(r.Context(), store.TTSKey); err != nil {
-			s.internalError(w, r, err)
+		if key, err = s.speechKey(r.Context(), store.TTSKey, saved, st.TTSBaseURL); err != nil {
+			s.speechKeyError(w, r, err)
 			return st, "", false
 		}
 	}

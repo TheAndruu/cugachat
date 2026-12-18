@@ -127,7 +127,7 @@
       </p>
     </div>
 
-    <SpeechKey path="/api/admin/tts/key" label="text to speech" bind:value={keyInput} />
+    <SpeechKey path="/api/admin/tts/key" label="text to speech" baseUrl={s.tts_base_url} bind:value={keyInput} />
 
     <div>
       <label class="label" for="tts-model">Model</label>

@@ -442,6 +442,12 @@ func (s *Server) adminSetSettings(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "set the speech server URL, model and voice before turning text to speech on")
 		return
 	}
+	for _, name := range []store.SpeechKeyName{store.STTKey, store.TTSKey} {
+		if err := s.checkSpeechURLChange(r.Context(), name, old, st); err != nil {
+			s.speechKeyError(w, r, err)
+			return
+		}
+	}
 	if st.SearchResults < 1 || st.SearchResults > 20 {
 		st.SearchResults = 6
 	}

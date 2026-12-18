@@ -90,6 +90,9 @@ type SpeechKey struct {
 	KeyEnc    []byte `json:"enc"`
 	Last4     string `json:"last4"`
 	UpdatedAt int64  `json:"updated_at"`
+	// Server is the only server the key may be sent to, e.g.
+	// "http://whisper:8000". Empty for keys saved before this was recorded.
+	Server string `json:"server,omitempty"`
 }
 
 // SpeechKeyName says which server a key is for: the settings row it's in.
@@ -119,8 +122,18 @@ func (s *Store) GetSpeechKey(ctx context.Context, name SpeechKeyName) (*SpeechKe
 	return &k, nil
 }
 
-func (s *Store) SetSpeechKey(ctx context.Context, name SpeechKeyName, enc []byte, last4 string) error {
-	b, _ := json.Marshal(SpeechKey{KeyEnc: enc, Last4: last4, UpdatedAt: now()})
+func (s *Store) SetSpeechKey(ctx context.Context, name SpeechKeyName, enc []byte, last4, server string) error {
+	return s.putSpeechKey(ctx, name, SpeechKey{KeyEnc: enc, Last4: last4, UpdatedAt: now(), Server: server})
+}
+
+// BindSpeechKey records which server a saved key is for.
+func (s *Store) BindSpeechKey(ctx context.Context, name SpeechKeyName, k SpeechKey, server string) error {
+	k.Server = server
+	return s.putSpeechKey(ctx, name, k)
+}
+
+func (s *Store) putSpeechKey(ctx context.Context, name SpeechKeyName, k SpeechKey) error {
+	b, _ := json.Marshal(k)
 	_, err := s.DB.ExecContext(ctx, `INSERT INTO settings(key, value) VALUES (?, ?)
 		ON CONFLICT(key) DO UPDATE SET value = excluded.value`, string(name), string(b))
 	return err

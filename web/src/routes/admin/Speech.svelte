@@ -46,8 +46,9 @@
       app.toast('Saved');
     } catch (e) {
       app.error(e);
-      // Undo a toggle the server refused.
-      s = await api.get<SystemSettings>('/api/admin/settings').catch(() => s);
+      // Undo a toggle the server refused, keeping what was typed.
+      const saved = await api.get<SystemSettings>('/api/admin/settings').catch(() => null);
+      if (s && saved) s.stt_enabled = saved.stt_enabled;
     }
   }
 
@@ -109,7 +110,7 @@
         </p>
       </div>
 
-      <SpeechKey path="/api/admin/stt/key" label="speech to text" bind:value={keyInput} />
+      <SpeechKey path="/api/admin/stt/key" label="speech to text" baseUrl={s.stt_base_url} bind:value={keyInput} />
 
       <div>
         <label class="label" for="stt-model">Model</label>

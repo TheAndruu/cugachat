@@ -56,9 +56,9 @@ func (s *Server) transcribe(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "the recording is too short: hold on a moment longer after tapping the mic")
 		return
 	}
-	key, err := s.speechKey(r.Context(), store.STTKey)
+	key, err := s.speechKey(r.Context(), store.STTKey, st, st.STTBaseURL)
 	if err != nil {
-		s.internalError(w, r, err)
+		s.speechKeyError(w, r, err)
 		return
 	}
 	c := &stt.Client{BaseURL: st.STTBaseURL, APIKey: key}
@@ -89,6 +89,7 @@ func (s *Server) sttClient(w http.ResponseWriter, r *http.Request, o sttOverride
 		s.internalError(w, r, err)
 		return nil, st, false
 	}
+	saved := st
 	if o.BaseURL = strings.TrimRight(strings.TrimSpace(o.BaseURL), "/"); o.BaseURL != "" {
 		st.STTBaseURL = o.BaseURL
 	}
@@ -104,8 +105,8 @@ func (s *Server) sttClient(w http.ResponseWriter, r *http.Request, o sttOverride
 	}
 	key := strings.TrimSpace(o.APIKey)
 	if key == "" {
-		if key, err = s.speechKey(r.Context(), store.STTKey); err != nil {
-			s.internalError(w, r, err)
+		if key, err = s.speechKey(r.Context(), store.STTKey, saved, st.STTBaseURL); err != nil {
+			s.speechKeyError(w, r, err)
 			return nil, st, false
 		}
 	}
