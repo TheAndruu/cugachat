@@ -3,12 +3,12 @@
   import Toggle from '../../components/Toggle.svelte';
   import { api } from '../../lib/api';
   import { app } from '../../lib/app.svelte';
-  import type { STTKeyStatus, SystemSettings } from '../../lib/types';
+  import SpeechKey from './SpeechKey.svelte';
+  import TextToSpeech from './TextToSpeech.svelte';
+  import type { SystemSettings } from '../../lib/types';
 
   let s = $state<SystemSettings | null>(null);
-  let key = $state<STTKeyStatus | null>(null);
   let keyInput = $state('');
-  let editingKey = $state(false);
   let models = $state<string[]>([]);
   // Providers list every model (DeepInfra: ~170); put likely transcription
   // models first.
@@ -19,11 +19,9 @@
   let testResult = $state<{ text: string; ms: number } | null>(null);
   let testError = $state('');
 
-  Promise.all([api.get<SystemSettings>('/api/admin/settings'), api.get<STTKeyStatus>('/api/admin/stt/key')])
-    .then(([st, k]) => {
-      s = st;
-      key = k;
-    })
+  api
+    .get<SystemSettings>('/api/admin/settings')
+    .then((st) => (s = st))
     .catch((e) => app.error(e));
 
   const secure = typeof window !== 'undefined' && window.isSecureContext;
@@ -36,35 +34,20 @@
   async function save() {
     if (!s) return;
     try {
-      s = await api.put<SystemSettings>('/api/admin/settings', s);
+      // Only this card's fields: the server keeps the rest as they are.
+      s = await api.put<SystemSettings>('/api/admin/settings', {
+        stt_enabled: s.stt_enabled,
+        stt_base_url: s.stt_base_url,
+        stt_model: s.stt_model,
+        stt_language: s.stt_language,
+        stt_max_seconds: s.stt_max_seconds,
+      });
       await app.loadBootstrap();
       app.toast('Saved');
     } catch (e) {
       app.error(e);
       // Undo a toggle the server refused.
       s = await api.get<SystemSettings>('/api/admin/settings').catch(() => s);
-    }
-  }
-
-  async function saveKey(e: SubmitEvent) {
-    e.preventDefault();
-    try {
-      key = await api.put<STTKeyStatus>('/api/admin/stt/key', { api_key: keyInput });
-      keyInput = '';
-      editingKey = false;
-      app.toast('API key saved (encrypted at rest)');
-    } catch (err) {
-      app.error(err);
-    }
-  }
-
-  async function removeKey() {
-    if (!confirm('Remove the speech server API key?')) return;
-    try {
-      await api.del('/api/admin/stt/key');
-      key = { configured: false };
-    } catch (e) {
-      app.error(e);
     }
   }
 
@@ -97,7 +80,7 @@
   }
 </script>
 
-{#if s && key}
+{#if s}
   <div class="flex flex-col gap-4">
     <section class="card flex flex-col gap-4">
       <div class="flex items-start justify-between gap-4">
@@ -126,32 +109,7 @@
         </p>
       </div>
 
-      <div>
-        <span class="label">API key</span>
-        {#if key.configured && !editingKey}
-          <div class="flex flex-wrap items-center gap-2">
-            <code class="rounded bg-surface-2 px-2 py-1 text-sm">•••• {key.last4}</code>
-            <div class="flex-1"></div>
-            <button class="btn-outline" onclick={() => (editingKey = true)}>Replace key</button>
-            <button class="btn-ghost text-danger" onclick={removeKey}>Remove</button>
-          </div>
-          <p class="mt-1 text-xs text-muted">The key is encrypted on the server and never sent to browsers.</p>
-        {:else}
-          <form onsubmit={saveKey} class="flex flex-col gap-2 sm:flex-row">
-            <input
-              class="input font-mono"
-              type="password"
-              placeholder="Optional for local servers"
-              bind:value={keyInput}
-              autocomplete="off"
-              required
-            />
-            <button class="btn-primary shrink-0">Save key</button>
-            {#if editingKey}<button type="button" class="btn-ghost" onclick={() => ((editingKey = false), (keyInput = ''))}>Cancel</button>{/if}
-          </form>
-          <p class="mt-1 text-xs text-muted">Sent as <code>Authorization: Bearer …</code>. Leave empty if the server needs none.</p>
-        {/if}
-      </div>
+      <SpeechKey path="/api/admin/stt/key" label="speech to text" bind:value={keyInput} />
 
       <div>
         <label class="label" for="stt-model">Model</label>
@@ -197,5 +155,7 @@
         </div>
       </div>
     </section>
+
+    <TextToSpeech />
   </div>
 {/if}

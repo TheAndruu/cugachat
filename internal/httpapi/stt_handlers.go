@@ -1,11 +1,9 @@
 package httpapi
 
 import (
-	"context"
 	"errors"
 	"io"
 	"net/http"
-	"net/url"
 	"regexp"
 	"strings"
 	"time"
@@ -20,46 +18,7 @@ import (
 // server and the page's CSP (connect-src 'self') is enough. Neither audio nor
 // transcripts are logged or stored.
 
-// sttKeyStatus is what the admin screen shows for the key; never the key.
-type sttKeyStatus struct {
-	Configured bool   `json:"configured"`
-	Last4      string `json:"last4,omitempty"`
-	UpdatedAt  int64  `json:"updated_at,omitempty"`
-}
-
 var sttLanguage = regexp.MustCompile(`^[a-z]{2,3}$`)
-
-// validSTTURL reports whether u is an http(s) URL with a host.
-func validSTTURL(raw string) bool {
-	u, err := url.Parse(raw)
-	return err == nil && (u.Scheme == "http" || u.Scheme == "https") && u.Host != ""
-}
-
-func (s *Server) sttKey(ctx context.Context) (string, error) {
-	k, err := s.Store.GetSTTKey(ctx)
-	if errors.Is(err, store.ErrNotFound) {
-		return "", nil
-	}
-	if err != nil {
-		return "", err
-	}
-	b, err := s.Chat.Secrets.Open(k.KeyEnc)
-	if err != nil {
-		return "", err
-	}
-	return string(b), nil
-}
-
-func (s *Server) sttKeyStatus(ctx context.Context) (sttKeyStatus, error) {
-	k, err := s.Store.GetSTTKey(ctx)
-	if errors.Is(err, store.ErrNotFound) {
-		return sttKeyStatus{}, nil
-	}
-	if err != nil {
-		return sttKeyStatus{}, err
-	}
-	return sttKeyStatus{Configured: true, Last4: k.Last4, UpdatedAt: k.UpdatedAt}, nil
-}
 
 // transcribe turns a recording from the composer's mic button into text.
 func (s *Server) transcribe(w http.ResponseWriter, r *http.Request) {
@@ -68,7 +27,7 @@ func (s *Server) transcribe(w http.ResponseWriter, r *http.Request) {
 		s.internalError(w, r, err)
 		return
 	}
-	if !st.STTEnabled || st.STTBaseURL == "" || st.STTModel == "" {
+	if !st.STTReady() {
 		writeError(w, http.StatusNotFound, "speech to text is turned off")
 		return
 	}
@@ -97,7 +56,7 @@ func (s *Server) transcribe(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "the recording is too short: hold on a moment longer after tapping the mic")
 		return
 	}
-	key, err := s.sttKey(r.Context())
+	key, err := s.speechKey(r.Context(), store.STTKey)
 	if err != nil {
 		s.internalError(w, r, err)
 		return
@@ -112,47 +71,6 @@ func (s *Server) transcribe(w http.ResponseWriter, r *http.Request) {
 	}
 	s.Log.Info("transcribed", "bytes", len(audio), "ms", time.Since(start).Milliseconds())
 	writeJSON(w, http.StatusOK, map[string]string{"text": text})
-}
-
-func (s *Server) adminGetSTTKey(w http.ResponseWriter, r *http.Request) {
-	st, err := s.sttKeyStatus(r.Context())
-	if err != nil {
-		s.internalError(w, r, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, st)
-}
-
-func (s *Server) adminSetSTTKey(w http.ResponseWriter, r *http.Request) {
-	var req struct {
-		APIKey string `json:"api_key"`
-	}
-	if !readJSON(w, r, &req) {
-		return
-	}
-	key := strings.TrimSpace(req.APIKey)
-	if len(key) < 8 || len(key) > 512 || strings.ContainsAny(key, " \t\r\n") {
-		writeError(w, http.StatusBadRequest, "that doesn't look like an API key")
-		return
-	}
-	enc, err := s.Chat.Secrets.Seal([]byte(key))
-	if err != nil {
-		s.internalError(w, r, err)
-		return
-	}
-	if err := s.Store.SetSTTKey(r.Context(), enc, key[len(key)-4:]); err != nil {
-		s.internalError(w, r, err)
-		return
-	}
-	s.adminGetSTTKey(w, r)
-}
-
-func (s *Server) adminDeleteSTTKey(w http.ResponseWriter, r *http.Request) {
-	if err := s.Store.DeleteSTTKey(r.Context()); err != nil {
-		s.internalError(w, r, err)
-		return
-	}
-	w.WriteHeader(http.StatusNoContent)
 }
 
 // sttOverrides lets the admin try settings before saving them. An empty
@@ -180,13 +98,13 @@ func (s *Server) sttClient(w http.ResponseWriter, r *http.Request, o sttOverride
 	if o.Language = strings.TrimSpace(o.Language); o.Language != "" {
 		st.STTLanguage = o.Language
 	}
-	if !validSTTURL(st.STTBaseURL) {
+	if !validSpeechURL(st.STTBaseURL) {
 		writeError(w, http.StatusBadRequest, "enter the speech server's base URL first, e.g. http://whisper:8000/v1")
 		return nil, st, false
 	}
 	key := strings.TrimSpace(o.APIKey)
 	if key == "" {
-		if key, err = s.sttKey(r.Context()); err != nil {
+		if key, err = s.speechKey(r.Context(), store.STTKey); err != nil {
 			s.internalError(w, r, err)
 			return nil, st, false
 		}

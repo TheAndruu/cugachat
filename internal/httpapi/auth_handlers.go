@@ -250,8 +250,9 @@ func (s *Server) bootstrap(w http.ResponseWriter, r *http.Request) {
 			"fetch_enabled":      sys.FetchEnabled,
 			"default_model_id":   sys.DefaultModelID,
 			"zdr_only":           sys.ZDROnly,
-			"stt_enabled":        sys.STTEnabled && sys.STTBaseURL != "" && sys.STTModel != "",
+			"stt_enabled":        sys.STTReady(),
 			"stt_max_seconds":    sys.STTMaxSeconds,
+			"tts_enabled":        sys.TTSReady(),
 			"version":            s.Version,
 		},
 	})

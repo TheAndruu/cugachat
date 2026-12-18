@@ -410,7 +410,7 @@ func (s *Server) adminSetSettings(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	st.STTBaseURL = strings.TrimRight(strings.TrimSpace(st.STTBaseURL), "/")
-	if st.STTBaseURL != "" && !validSTTURL(st.STTBaseURL) {
+	if st.STTBaseURL != "" && !validSpeechURL(st.STTBaseURL) {
 		writeError(w, http.StatusBadRequest, "speech server URL must be an http(s) URL")
 		return
 	}
@@ -425,6 +425,21 @@ func (s *Server) adminSetSettings(w http.ResponseWriter, r *http.Request) {
 	}
 	if st.STTEnabled && (st.STTBaseURL == "" || st.STTModel == "") {
 		writeError(w, http.StatusBadRequest, "set the speech server URL and model before turning speech to text on")
+		return
+	}
+	st.TTSBaseURL = strings.TrimRight(strings.TrimSpace(st.TTSBaseURL), "/")
+	if st.TTSBaseURL != "" && !validSpeechURL(st.TTSBaseURL) {
+		writeError(w, http.StatusBadRequest, "speech server URL must be an http(s) URL")
+		return
+	}
+	st.TTSModel = strings.TrimSpace(st.TTSModel)
+	st.TTSVoice = strings.TrimSpace(st.TTSVoice)
+	if !validTTSSpeed(st.TTSSpeed) {
+		writeError(w, http.StatusBadRequest, "speed must be between 0.25 and 4")
+		return
+	}
+	if st.TTSEnabled && !st.TTSReady() {
+		writeError(w, http.StatusBadRequest, "set the speech server URL, model and voice before turning text to speech on")
 		return
 	}
 	if st.SearchResults < 1 || st.SearchResults > 20 {

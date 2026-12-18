@@ -15,6 +15,7 @@ It's like ChatGPT or Chatbox, but:
 - **Web search and reading links.** It can search the web and read pages you link to, through its own private search engine ([SearXNG](https://github.com/searxng/searxng)), so your searches don't go to an ad company.
 - **Attach photos, PDFs and text files.** Paste or drag them into the message box.
 - **Talk instead of type.** A microphone button turns speech into text you can edit before sending. It works with any OpenAI-compatible speech-to-text server, including one running on your own computer, so your voice never has to leave the house (see [Speech to text](#speech-to-text)).
+- **Listen to replies.** A speaker button under each reply reads it aloud, through any OpenAI-compatible text-to-speech server (see [Text to speech](#text-to-speech)).
 - **Organize:** folders, pinned chats, search across all your chats, and a trash that keeps deleted chats for 30 days.
 - **Edit and retry:** edit a message or regenerate a reply, and flip between versions.
 - **Long chats just work:** when a chat gets too long for a model, older messages are summarized automatically.
@@ -58,7 +59,7 @@ Why HTTPS? Browsers only allow some features, like installing a site as an app o
 - **searxng** is the private search engine it uses for web search.
 - **caddy** (optional) adds HTTPS.
 
-All three run as Docker containers on one always-on machine. The only things that leave your network are requests to the AI provider, web searches, pages you ask it to read, and voice recordings if you use an online speech-to-text service.
+All three run as Docker containers on one always-on machine. The only things that leave your network are requests to the AI provider, web searches, pages you ask it to read, and voice recordings or the replies you listen to if you use online speech services.
 
 ## What you need
 
@@ -93,7 +94,7 @@ Then:
 1. Open the address the installer showed you (`http://<the computer's IP address>:8090`, or your `https://` name) and paste the setup token to create the admin account.
 2. **Admin → Models:** paste your DeepInfra key and turn on a few models.
 3. **Admin → Web search:** turn it on.
-4. **Admin → Speech** (optional): set up speech to text; see [Speech to text](#speech-to-text).
+4. **Admin → Speech** (optional): set up speech to text and text to speech; see [Speech to text](#speech-to-text) and [Text to speech](#text-to-speech).
 5. **Admin → Users:** add an account for each person. Each gets a temporary password and picks their own when they first sign in.
 6. In your router's settings, give the computer a fixed IP address ("DHCP reservation" or "address reservation"), so the address doesn't change.
 
@@ -207,6 +208,28 @@ Good to know:
 - **It needs HTTPS.** Browsers only allow the microphone on secure sites, so the button is hidden on a plain `http://` address. See [HTTP or HTTPS?](#http-or-https)
 - **The text is never sent automatically.** It lands in the message box for you to check and edit first.
 - **Recordings go through CugaChat**, not straight from the browser to the speech server, so devices never see the API key. Audio and transcripts aren't stored or logged.
+
+## Text to speech
+
+Turn on the speaker button under **Admin → Speech**. It appears under each reply, next to the copy and regenerate buttons: press it to hear the reply, and press it again to stop. As with speech to text, you choose the server. Any with an OpenAI-compatible speech API works:
+
+- **A local server**, such as [Kokoro-FastAPI](https://github.com/remsky/Kokoro-FastAPI), running on the same computer or elsewhere on your network.
+- **An online provider.** Pick one that promises zero data retention, since it receives the text of the replies you listen to.
+
+Fill in:
+
+- **Base URL:** the address before `/audio/speech`, usually ending in `/v1` (e.g. `http://192.168.1.50:8880/v1`).
+- **API key:** if the server needs one. It's separate from the speech-to-text key, and also stored encrypted.
+- **Model** and **voice:** press **Load models** and **Load voices** to pick from the server's lists. Not every server lists its voices; if yours doesn't, type the name.
+- **Speed:** 1 is normal.
+
+Press **Test** to hear a short sentence with those settings before saving.
+
+Good to know:
+
+- **It works without HTTPS**, unlike the microphone.
+- **Code blocks and complicated formulas are skipped.** Links are read by their text, and a bare web address by its site name only (`example.com`).
+- **Text and audio go through CugaChat** and aren't stored or logged.
 
 ## Using it away from home
 

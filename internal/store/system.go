@@ -23,12 +23,29 @@ type SystemSettings struct {
 	DefaultModelID int64 `json:"default_model_id"`
 
 	// Speech to text through an OpenAI-compatible server. The API key is
-	// stored separately, encrypted (see GetSTTKey).
+	// stored separately, encrypted (see GetSpeechKey).
 	STTEnabled    bool   `json:"stt_enabled"`
 	STTBaseURL    string `json:"stt_base_url"`
 	STTModel      string `json:"stt_model"`
 	STTLanguage   string `json:"stt_language"`
 	STTMaxSeconds int    `json:"stt_max_seconds"`
+
+	// Text to speech, likewise through an OpenAI-compatible server.
+	TTSEnabled bool    `json:"tts_enabled"`
+	TTSBaseURL string  `json:"tts_base_url"`
+	TTSModel   string  `json:"tts_model"`
+	TTSVoice   string  `json:"tts_voice"`
+	TTSSpeed   float64 `json:"tts_speed"` // 1 is normal
+}
+
+// STTReady reports whether speech to text is on and fully set up.
+func (st SystemSettings) STTReady() bool {
+	return st.STTEnabled && st.STTBaseURL != "" && st.STTModel != ""
+}
+
+// TTSReady reports whether text to speech is on and fully set up.
+func (st SystemSettings) TTSReady() bool {
+	return st.TTSEnabled && st.TTSBaseURL != "" && st.TTSModel != "" && st.TTSVoice != ""
 }
 
 func DefaultSystemSettings() SystemSettings {
@@ -41,6 +58,7 @@ func DefaultSystemSettings() SystemSettings {
 		MaxToolRounds:    5,
 		FetchEnabled:     true,
 		STTMaxSeconds:    120,
+		TTSSpeed:         1,
 	}
 }
 
@@ -65,27 +83,33 @@ func (s *Store) SetSystemSettings(ctx context.Context, st SystemSettings) error 
 	return err
 }
 
-// --- speech-to-text key ---
+// --- speech server keys ---
 
-// STTKey is the speech server's API key, sealed by the caller.
-type STTKey struct {
+// SpeechKey is a speech server's API key, sealed by the caller.
+type SpeechKey struct {
 	KeyEnc    []byte `json:"enc"`
 	Last4     string `json:"last4"`
 	UpdatedAt int64  `json:"updated_at"`
 }
 
-const sttKeySetting = "stt_api_key"
+// SpeechKeyName says which server a key is for: the settings row it's in.
+type SpeechKeyName string
 
-func (s *Store) GetSTTKey(ctx context.Context) (*STTKey, error) {
+const (
+	STTKey SpeechKeyName = "stt_api_key"
+	TTSKey SpeechKeyName = "tts_api_key"
+)
+
+func (s *Store) GetSpeechKey(ctx context.Context, name SpeechKeyName) (*SpeechKey, error) {
 	var raw string
-	err := s.DB.QueryRowContext(ctx, `SELECT value FROM settings WHERE key = ?`, sttKeySetting).Scan(&raw)
+	err := s.DB.QueryRowContext(ctx, `SELECT value FROM settings WHERE key = ?`, string(name)).Scan(&raw)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
 	}
 	if err != nil {
 		return nil, err
 	}
-	var k STTKey
+	var k SpeechKey
 	if err := json.Unmarshal([]byte(raw), &k); err != nil {
 		return nil, err
 	}
@@ -95,15 +119,15 @@ func (s *Store) GetSTTKey(ctx context.Context) (*STTKey, error) {
 	return &k, nil
 }
 
-func (s *Store) SetSTTKey(ctx context.Context, enc []byte, last4 string) error {
-	b, _ := json.Marshal(STTKey{KeyEnc: enc, Last4: last4, UpdatedAt: now()})
+func (s *Store) SetSpeechKey(ctx context.Context, name SpeechKeyName, enc []byte, last4 string) error {
+	b, _ := json.Marshal(SpeechKey{KeyEnc: enc, Last4: last4, UpdatedAt: now()})
 	_, err := s.DB.ExecContext(ctx, `INSERT INTO settings(key, value) VALUES (?, ?)
-		ON CONFLICT(key) DO UPDATE SET value = excluded.value`, sttKeySetting, string(b))
+		ON CONFLICT(key) DO UPDATE SET value = excluded.value`, string(name), string(b))
 	return err
 }
 
-func (s *Store) DeleteSTTKey(ctx context.Context) error {
-	_, err := s.DB.ExecContext(ctx, `DELETE FROM settings WHERE key = ?`, sttKeySetting)
+func (s *Store) DeleteSpeechKey(ctx context.Context, name SpeechKeyName) error {
+	_, err := s.DB.ExecContext(ctx, `DELETE FROM settings WHERE key = ?`, string(name))
 	return err
 }
 

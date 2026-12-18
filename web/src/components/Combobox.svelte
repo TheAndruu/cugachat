@@ -12,6 +12,7 @@
     options,
     suggested,
     suggestedLabel = 'Suggested',
+    listLabel = 'models',
     placeholder = '',
     class: cls = '',
   }: {
@@ -20,6 +21,7 @@
     options: string[];
     suggested?: (o: string) => boolean;
     suggestedLabel?: string;
+    listLabel?: string;
     placeholder?: string;
     class?: string;
   } = $props();
@@ -109,7 +111,7 @@
       type="button"
       tabindex="-1"
       class="absolute inset-y-0 right-0 flex w-9 items-center justify-center text-muted hover:text-text"
-      aria-label="Show models"
+      aria-label="Show {listLabel}"
       onmousedown={(e) => e.preventDefault()}
       onclick={() => (open ? (open = false) : (input.focus(), show()))}
     >
@@ -129,7 +131,7 @@
       {#each groups.all as o, i (o)}
         {#if suggested && groups.top.length && groups.rest.length && (i === 0 || i === groups.top.length)}
           <li role="presentation" class="px-2.5 pb-1 pt-2 text-xs font-medium text-muted">
-            {i === 0 ? suggestedLabel : 'Other models'}
+            {i === 0 ? suggestedLabel : 'Other ' + listLabel}
           </li>
         {/if}
         <!-- Keyboard is handled on the input (combobox pattern with aria-activedescendant). -->
