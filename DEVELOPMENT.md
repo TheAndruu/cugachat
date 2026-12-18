@@ -29,6 +29,7 @@ make docker   # multi-arch image build
   - `tools/{search,fetch}`: web search and link reading
   - `attach`: uploads
   - `stt`: the client for an OpenAI-compatible speech-to-text server
+  - `tts`: the client for an OpenAI-compatible text-to-speech server
   - `httpapi`: the JSON API
 - `web/`: the Svelte 5 and Tailwind frontend, embedded into the binary.
 - `deploy/`:
@@ -132,6 +133,22 @@ Admins can turn on a microphone button in the composer under **Admin → Speech*
 - **Audio goes through CugaChat.** The browser posts the recording to `POST /api/stt/transcribe`, and the server forwards it with the key. Browsers never see the key or the speech server, and the CSP stays `connect-src 'self'`.
 - **Nothing is stored or logged.** Audio and transcripts are not kept; only sizes and timings are logged.
 - **HTTPS is required.** Browsers allow the microphone only over HTTPS or on localhost. On a plain-HTTP LAN address the button stays hidden. `Permissions-Policy` allows `microphone=(self)`.
+
+## Text to speech
+
+The speaker button under replies is set up on the same page, with its own base URL, optional encrypted key, model, voice and speed. The server needs:
+
+- `POST {base}/audio/speech`, which takes JSON (`model`, `input`, `voice`, `response_format: "mp3"`, and `speed` unless it's 1) and answers with the audio itself;
+- `GET {base}/models` for **Load models** (optional);
+- `GET {base}/audio/voices` for **Load voices** (optional; not part of OpenAI's API, but Kokoro-FastAPI has it).
+
+How a reply is read:
+
+- `web/src/lib/speech.ts` turns the Markdown into plain text and splits it at sentences into pieces of up to about 350 characters. The first is shorter, so it starts sooner.
+- `web/src/lib/speaker.svelte.ts` fetches each piece from `POST /api/tts/speak` while the one before it plays. Only one reply plays at a time. Stopping cancels the request in progress, all the way to the speech server.
+- The pieces play from `blob:` URLs, which is why the CSP has `media-src 'self' blob:`.
+- iOS only allows sound that starts during a tap, so the player starts a moment of silence at once and reuses the same audio element for every piece.
+- As with speech to text, only sizes and timings are logged.
 
 ## Adding an inference provider
 

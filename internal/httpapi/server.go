@@ -88,6 +88,7 @@ func (s *Server) Handler() http.Handler {
 	u("GET /api/search", s.search)
 	u("GET /api/export", s.export)
 	u("POST /api/stt/transcribe", s.transcribe)
+	u("POST /api/tts/speak", s.speak)
 
 	// admin
 	a := func(pattern string, h http.HandlerFunc) { mux.Handle(pattern, s.requireUser(h, true)) }
@@ -106,11 +107,17 @@ func (s *Server) Handler() http.Handler {
 	a("PUT /api/admin/settings", s.adminSetSettings)
 	a("POST /api/admin/search/test", s.adminTestSearch)
 	a("GET /api/admin/search/stats", s.adminSearchStats)
-	a("GET /api/admin/stt/key", s.adminGetSTTKey)
-	a("PUT /api/admin/stt/key", s.adminSetSTTKey)
-	a("DELETE /api/admin/stt/key", s.adminDeleteSTTKey)
+	a("GET /api/admin/stt/key", s.adminGetSpeechKey(store.STTKey))
+	a("PUT /api/admin/stt/key", s.adminSetSpeechKey(store.STTKey))
+	a("DELETE /api/admin/stt/key", s.adminDeleteSpeechKey(store.STTKey))
 	a("POST /api/admin/stt/models", s.adminSTTModels)
 	a("POST /api/admin/stt/test", s.adminTestSTT)
+	a("GET /api/admin/tts/key", s.adminGetSpeechKey(store.TTSKey))
+	a("PUT /api/admin/tts/key", s.adminSetSpeechKey(store.TTSKey))
+	a("DELETE /api/admin/tts/key", s.adminDeleteSpeechKey(store.TTSKey))
+	a("POST /api/admin/tts/models", s.adminTTSModels)
+	a("POST /api/admin/tts/voices", s.adminTTSVoices)
+	a("POST /api/admin/tts/test", s.adminTestTTS)
 	a("GET /api/admin/usage", s.adminUsage)
 	a("GET /api/admin/system", s.adminSystem)
 	a("POST /api/admin/backup", s.adminBackup)
@@ -125,7 +132,9 @@ func (s *Server) Handler() http.Handler {
 
 // --- middleware ---
 
-const csp = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; " +
+// media-src allows blob: for replies read aloud, which the page fetches and
+// then plays.
+const csp = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob:; " +
 	"font-src 'self' data:; connect-src 'self'; manifest-src 'self'; worker-src 'self'; frame-ancestors 'none'; " +
 	"base-uri 'none'; form-action 'self'; object-src 'none'"
 

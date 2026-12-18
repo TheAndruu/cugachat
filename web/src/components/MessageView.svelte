@@ -1,8 +1,11 @@
 <script lang="ts">
+  import { onDestroy } from 'svelte';
   import Icon from './Icon.svelte';
   import Markdown from './Markdown.svelte';
   import type { Message } from '../lib/types';
   import { app } from '../lib/app.svelte';
+  import { speaker } from '../lib/speaker.svelte';
+  import { speakable } from '../lib/speech';
   import { splitThink } from '../lib/tree';
   import { copyText, formatBytes } from '../lib/util';
 
@@ -51,6 +54,18 @@
       setTimeout(() => (copied = false), 1500);
     }
   }
+  const reading = $derived(speaker.activeId === message.id);
+  // Some replies have nothing to say, e.g. only an image or emoji. Not worked
+  // out while streaming, when the text changes constantly.
+  const canRead = $derived(!!app.config?.tts_enabled && !streaming && speakable(parts.content).length > 0);
+  function toggleReading() {
+    if (reading) speaker.stop();
+    else speaker.read(message.id, parts.content).catch((e) => app.error(e));
+  }
+  // Leaving the chat, or switching to another version of the reply.
+  onDestroy(() => {
+    if (reading) speaker.stop();
+  });
   function host(u: string) {
     try {
       return new URL(u).hostname.replace(/^www\./, '');
@@ -202,6 +217,16 @@
         {@render switcher()}
         <button class="icon-btn size-8" onclick={copy} aria-label="Copy reply"><Icon name={copied ? 'check' : 'copy'} size={16} /></button>
         <button class="icon-btn size-8" onclick={onRegenerate} disabled={busy} aria-label="Regenerate reply"><Icon name="refresh" size={16} /></button>
+        {#if reading || canRead}
+          <button
+            class="icon-btn size-8 {reading ? 'text-accent' : ''}"
+            onclick={toggleReading}
+            aria-label={reading ? 'Stop reading' : 'Read aloud'}
+            title={reading ? 'Stop reading' : 'Read aloud'}
+          >
+            <Icon name={reading ? 'stop' : 'speaker'} size={16} class={reading && speaker.loading ? 'animate-pulse' : ''} />
+          </button>
+        {/if}
         {#if message.model_name}
           <span class="ml-1 truncate text-xs opacity-0 transition-opacity group-hover:opacity-100">{message.model_name.split('/').pop()}</span>
         {/if}

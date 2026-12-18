@@ -6,6 +6,7 @@
   import type { Attachment, ContextEstimate, ReasoningEffort, ReasoningMode } from '../lib/types';
   import { isTouch, prepareImage } from '../lib/util';
   import { filenameFor, formatSeconds, isInstalledApp, micBlockedMessage, micLevel, pickMimeType } from '../lib/recorder';
+  import { speaker } from '../lib/speaker.svelte';
   import { onDestroy } from 'svelte';
 
   let {
@@ -282,6 +283,7 @@
 
   async function startRecording() {
     if (recState !== 'idle') return;
+    speaker.stop(); // or the microphone would hear it
     audioCtx = newAudioContext();
     try {
       stream = await navigator.mediaDevices.getUserMedia({ audio: true });

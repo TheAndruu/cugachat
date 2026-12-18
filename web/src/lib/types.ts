@@ -126,6 +126,7 @@ export interface Config {
   version: string;
   stt_enabled?: boolean;
   stt_max_seconds?: number;
+  tts_enabled?: boolean;
 }
 
 export interface SearchHit {
@@ -177,9 +178,14 @@ export interface SystemSettings {
   stt_model: string;
   stt_language: string;
   stt_max_seconds: number;
+  tts_enabled: boolean;
+  tts_base_url: string;
+  tts_model: string;
+  tts_voice: string;
+  tts_speed: number;
 }
 
-export interface STTKeyStatus {
+export interface SpeechKeyStatus {
   configured: boolean;
   last4?: string;
   updated_at?: number;

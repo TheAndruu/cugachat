@@ -124,7 +124,7 @@ func TestSpeechToText(t *testing.T) {
 	}
 
 	// Save the key; it's never returned.
-	var ks sttKeyStatus
+	var ks speechKeyStatus
 	if code := h.do(admin, "PUT", "/api/admin/stt/key", map[string]string{"api_key": "short"}, nil); code != 400 {
 		t.Fatalf("short key: %d", code)
 	}
