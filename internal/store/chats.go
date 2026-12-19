@@ -238,19 +238,20 @@ type Message struct {
 	ToolSteps      []ToolStep    `json:"tool_steps"`
 	Status         string        `json:"status"`
 	Error          string        `json:"error,omitempty"`
+	Provider       string        `json:"provider,omitempty"` // whose model ModelName is
 	ModelName      string        `json:"model_name,omitempty"`
 	WebSearch      bool          `json:"web_search"`
 	CreatedAt      int64         `json:"created_at"`
 	Attachments    []*Attachment `json:"attachments"`
 }
 
-const msgCols = `id, conversation_id, parent_id, role, content, reasoning, tool_steps, status, error, model_name, web_search, created_at`
+const msgCols = `id, conversation_id, parent_id, role, content, reasoning, tool_steps, status, error, provider, model_name, web_search, created_at`
 
 func scanMsg(row interface{ Scan(...any) error }) (*Message, error) {
 	var m Message
 	var steps string
 	err := row.Scan(&m.ID, &m.ConversationID, &m.ParentID, &m.Role, &m.Content, &m.Reasoning, &steps, &m.Status, &m.Error,
-		&m.ModelName, &m.WebSearch, &m.CreatedAt)
+		&m.Provider, &m.ModelName, &m.WebSearch, &m.CreatedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
 	}
@@ -350,6 +351,7 @@ type NewTurn struct {
 	ParentID       *string // nil for the first message
 	Content        string
 	AttachmentIDs  []string
+	Provider       string
 	ModelName      string
 	WebSearch      bool
 }
@@ -380,8 +382,8 @@ func (s *Store) CreateTurn(ctx context.Context, t NewTurn) (user, assistant *Mes
 				return errors.New("attachment not found or already used")
 			}
 		}
-		if _, err := tx.ExecContext(ctx, `INSERT INTO messages (id, conversation_id, parent_id, role, status, model_name, web_search, created_at)
-			VALUES (?, ?, ?, 'assistant', 'streaming', ?, ?, ?)`, asstID, t.ConversationID, userID, t.ModelName, boolInt(t.WebSearch), ts+1); err != nil {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO messages (id, conversation_id, parent_id, role, status, provider, model_name, web_search, created_at)
+			VALUES (?, ?, ?, 'assistant', 'streaming', ?, ?, ?, ?)`, asstID, t.ConversationID, userID, t.Provider, t.ModelName, boolInt(t.WebSearch), ts+1); err != nil {
 			return err
 		}
 		_, err := tx.ExecContext(ctx, `UPDATE conversations SET current_leaf_id = ?, updated_at = ? WHERE id = ?`, asstID, ts, t.ConversationID)
@@ -398,11 +400,11 @@ func (s *Store) CreateTurn(ctx context.Context, t NewTurn) (user, assistant *Mes
 }
 
 // CreateRegeneration adds a new streaming assistant reply as a sibling of an existing one.
-func (s *Store) CreateRegeneration(ctx context.Context, convID, userMsgID, modelName string, webSearch bool) (*Message, error) {
+func (s *Store) CreateRegeneration(ctx context.Context, convID, userMsgID, provider, modelName string, webSearch bool) (*Message, error) {
 	id, ts := NewID(), now()
 	err := s.tx(ctx, func(tx *sql.Tx) error {
-		if _, err := tx.ExecContext(ctx, `INSERT INTO messages (id, conversation_id, parent_id, role, status, model_name, web_search, created_at)
-			VALUES (?, ?, ?, 'assistant', 'streaming', ?, ?, ?)`, id, convID, userMsgID, modelName, boolInt(webSearch), ts); err != nil {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO messages (id, conversation_id, parent_id, role, status, provider, model_name, web_search, created_at)
+			VALUES (?, ?, ?, 'assistant', 'streaming', ?, ?, ?, ?)`, id, convID, userMsgID, provider, modelName, boolInt(webSearch), ts); err != nil {
 			return err
 		}
 		_, err := tx.ExecContext(ctx, `UPDATE conversations SET current_leaf_id = ?, updated_at = ? WHERE id = ?`, id, ts, convID)
@@ -526,6 +528,7 @@ func (s *Store) Search(ctx context.Context, userID int64, q string, limit int) (
 type UsageRow struct {
 	UserID           int64
 	MessageID        *string
+	Provider         string
 	ModelName        string
 	Kind             string
 	PromptTokens     int
@@ -534,14 +537,16 @@ type UsageRow struct {
 }
 
 func (s *Store) RecordUsage(ctx context.Context, u UsageRow) error {
-	_, err := s.DB.ExecContext(ctx, `INSERT INTO usage (user_id, message_id, model_name, kind, prompt_tokens, completion_tokens, cost_cents, created_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?)`, u.UserID, u.MessageID, u.ModelName, u.Kind, u.PromptTokens, u.CompletionTokens, u.CostCents, now())
+	_, err := s.DB.ExecContext(ctx, `INSERT INTO usage (user_id, message_id, provider, model_name, kind, prompt_tokens, completion_tokens, cost_cents, created_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`, u.UserID, u.MessageID, u.Provider, u.ModelName, u.Kind, u.PromptTokens, u.CompletionTokens, u.CostCents, now())
 	return err
 }
 
 type UsageSummary struct {
 	UserID           int64   `json:"user_id"`
 	Username         string  `json:"username"`
+	Provider         string  `json:"provider"`
+	ProviderName     string  `json:"provider_name"` // filled in by the caller
 	ModelName        string  `json:"model_name"`
 	Requests         int     `json:"requests"`
 	PromptTokens     int64   `json:"prompt_tokens"`
@@ -549,12 +554,12 @@ type UsageSummary struct {
 	CostCents        float64 `json:"cost_cents"`
 }
 
-// UsageBetween aggregates usage per user and model in [from, to) (unix ms).
+// UsageBetween aggregates usage per user, provider and model in [from, to) (unix ms).
 func (s *Store) UsageBetween(ctx context.Context, from, to int64) ([]UsageSummary, error) {
-	rows, err := s.DB.QueryContext(ctx, `SELECT u.user_id, us.username, u.model_name, COUNT(*), SUM(u.prompt_tokens), SUM(u.completion_tokens), SUM(u.cost_cents)
+	rows, err := s.DB.QueryContext(ctx, `SELECT u.user_id, us.username, u.provider, u.model_name, COUNT(*), SUM(u.prompt_tokens), SUM(u.completion_tokens), SUM(u.cost_cents)
 		FROM usage u JOIN users us ON us.id = u.user_id
 		WHERE u.created_at >= ? AND u.created_at < ?
-		GROUP BY u.user_id, u.model_name ORDER BY us.username, SUM(u.cost_cents) DESC`, from, to)
+		GROUP BY u.user_id, u.provider, u.model_name ORDER BY us.username, SUM(u.cost_cents) DESC`, from, to)
 	if err != nil {
 		return nil, err
 	}
@@ -562,7 +567,7 @@ func (s *Store) UsageBetween(ctx context.Context, from, to int64) ([]UsageSummar
 	out := []UsageSummary{}
 	for rows.Next() {
 		var r UsageSummary
-		if err := rows.Scan(&r.UserID, &r.Username, &r.ModelName, &r.Requests, &r.PromptTokens, &r.CompletionTokens, &r.CostCents); err != nil {
+		if err := rows.Scan(&r.UserID, &r.Username, &r.Provider, &r.ModelName, &r.Requests, &r.PromptTokens, &r.CompletionTokens, &r.CostCents); err != nil {
 			return nil, err
 		}
 		out = append(out, r)

@@ -20,6 +20,8 @@ export interface UserModel {
   id: number;
   label: string;
   name: string;
+  /** The provider's name, e.g. "DeepInfra". */
+  provider: string;
   zdr: boolean;
   supports_vision: boolean;
   supports_tools: boolean;
@@ -139,6 +141,20 @@ export interface SearchHit {
 
 // --- admin ---
 
+/** What a custom provider's model can do; the server may say, or the admin. */
+export interface ModelDetails {
+  context_length: number;
+  supports_tools: boolean;
+  supports_vision: boolean;
+  reasoning: ReasoningMode;
+  input_cents_per_mtok: number;
+  output_cents_per_mtok: number;
+  cached_input_cents_per_mtok: number;
+}
+export type ModelDetail = keyof ModelDetails;
+/** Changes to a model; `reset` returns details to what the server said. */
+export type ModelPatch = Partial<ModelDetails> & { enabled?: boolean; display_name?: string; reset?: ModelDetail[] };
+
 export interface AdminModel {
   id: number;
   provider: string;
@@ -158,6 +174,14 @@ export interface AdminModel {
   discount: number;
   cached_input_cents_per_mtok: number;
   provider_configured: boolean;
+  /** On a server the admin added: ZDR-only doesn't apply, and details are editable. */
+  custom: boolean;
+  /** The admin typed its name. */
+  manual: boolean;
+  /** What a custom provider's server said about it. */
+  detected: Partial<ModelDetails> & { max_context_length?: number };
+  /** Details the admin set instead. */
+  edited: ModelDetail[];
   reasoning: ReasoningMode;
   flag: string;
   synced_at: number;
@@ -196,6 +220,8 @@ export interface SpeechKeyStatus {
 export interface UsageRow {
   user_id: number;
   username: string;
+  provider: string;
+  provider_name: string;
   model_name: string;
   requests: number;
   prompt_tokens: number;
@@ -223,7 +249,13 @@ export interface ProviderStatus {
   name: string;
   key_help: string;
   zdr_note: string;
+  /** An OpenAI-compatible server the admin added. */
+  custom: boolean;
+  /** Which kind of server; see providerKinds.ts. */
+  kind?: string;
+  base_url?: string;
   configured: boolean;
+  has_key: boolean;
   last4?: string;
   updated_at?: number;
 }

@@ -60,7 +60,7 @@
         <select id="dm" class="input" bind:value={s.default_model_id} onchange={() => save()}>
           <option value={0}>Admin's default</option>
           {#each app.models as m (m.id)}
-            <option value={m.id}>{m.label}</option>
+            <option value={m.id}>{m.label}{new Set(app.models.map((x) => x.provider)).size > 1 ? ` (${m.provider})` : ''}</option>
           {/each}
         </select>
       </div>

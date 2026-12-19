@@ -6,16 +6,17 @@ It's like ChatGPT or Chatbox, but:
 
 - **Nothing is exposed to the internet.** No ports are opened on your router, so there's nothing for outsiders to find or attack. Only devices on your Wi-Fi can reach it.
 - **You own your data.** Accounts, chats and files are stored on your machine, not in someone else's cloud. There's no telemetry, analytics or tracking.
-- **You choose the AI models.** You use your own [DeepInfra](https://deepinfra.com) API key and pay only for what you use. Only models that promise *zero data retention* can be turned on: your prompts aren't stored, and they aren't used to train future AI models.  Future support for Ollama and other providers.
+- **You choose the AI models.** Use your own [DeepInfra](https://deepinfra.com) API key and pay only for what you use, run models at home with [Ollama](https://ollama.com) or llama.cpp, or add any other OpenAI-compatible provider. You can have several at once (see [AI providers](#ai-providers)). With DeepInfra, only models that promise *zero data retention* can be turned on unless you decide otherwise: your prompts aren't stored, and they aren't used to train future AI models.
 
 ## Features
 
 - **Accounts for everyone.** The admin creates an account for each person. Everyone has their own private chats, which stay in sync across their phone, tablet and computer.
+- **Many AI providers:** supports DeepInfra, OpenRouter, Ollama, LM Studio, llama.cpp, vLLM and other OpenAI-compatible servers (see [AI providers](#ai-providers)).
 - **Simple chat:** pick a model (with its price and abilities shown), and set how much it should "think" for models that can reason.
 - **Web search and reading links.** It can search the web and read pages you link to, through its own private search engine ([SearXNG](https://github.com/searxng/searxng)), so your searches don't go to an ad company.
 - **Attach photos, PDFs and text files.** Paste or drag them into the message box.
-- **Talk instead of type.** A microphone button turns speech into text you can edit before sending. It works with any OpenAI-compatible speech-to-text server, including one running on your own computer, so your voice never has to leave the house (see [Speech to text](#speech-to-text)).
-- **Listen to replies.** A speaker button under each reply reads it aloud, through any OpenAI-compatible text-to-speech server (see [Text to speech](#text-to-speech)).
+- **Speech to text:** talk instead of type. A microphone button turns speech into text you can edit before sending. It works with any OpenAI-compatible speech-to-text server, including one running on your own computer, so your voice never has to leave the house (see [Speech to text](#speech-to-text)).
+- **Text to speech:** listen to replies. A speaker button under each reply reads it aloud, through any OpenAI-compatible text-to-speech server (see [Text to speech](#text-to-speech)).
 - **Print or save a reply.** A printer button under each reply opens it as a clean page, to print, save as a PDF or download as Markdown.
 - **Organize:** folders, pinned chats, search across all your chats, and a trash that keeps deleted chats for 30 days.
 - **Edit and retry:** edit a message or regenerate a reply, and flip between versions.
@@ -39,7 +40,7 @@ I wanted a chat where:
 - **I bring my own API key** and pay only for what we actually use;
 - **web search is built in** for up-to-date answers, without another paid service;
 - **it keeps itself up to date** with security fixes, since it's always running and I don't want to babysit it;
-- **other providers can be added later**, like [Ollama](https://ollama.com) for fully local AI with no outside company involved at all, or [OpenRouter](https://openrouter.ai).
+- **I can mix providers**, like [Ollama](https://ollama.com) for fully local AI with no outside company involved at all, or [OpenRouter](https://openrouter.ai).
 
 The answer was to host it myself: one server on the home network that keeps everyone's history in one place, without putting it on the internet. A private search engine (SearXNG) is built in for web search. Adding [Tailscale](docs/tailscale.md) covers using it away from home.
 
@@ -51,7 +52,7 @@ Why HTTPS? Browsers only allow some features, like installing a site as an app o
  phones/laptops on your Wi-Fi ──HTTPS──▶ caddy :443 ─┐   (optional; without it,
    https://chat.example.com                          │    http://<server-ip>:8090)
                                                      ▼
-                             cugachat :8080 ──▶ api.deepinfra.com
+                             cugachat :8080 ──▶ api.deepinfra.com and/or your own AI servers
                                   │  SQLite, uploads in /data
                                   └──▶ searxng :8080 ──▶ search engines
 ```
@@ -60,12 +61,12 @@ Why HTTPS? Browsers only allow some features, like installing a site as an app o
 - **searxng** is the private search engine it uses for web search.
 - **caddy** (optional) adds HTTPS.
 
-All three run as Docker containers on one always-on machine. The only things that leave your network are requests to the AI provider, web searches, pages you ask it to read, and voice recordings or the replies you listen to if you use online speech services.
+All three run as Docker containers on one always-on machine. The only things that leave your network are requests to online AI providers, web searches, pages you ask it to read, and voice recordings or the replies you listen to if you use online speech services.
 
 ## What you need
 
 - **An always-on computer** with [Docker](https://docs.docker.com/engine/install/) installed: a mini PC, home server, Raspberry Pi 4/5 or similar. No graphics card needed. (A Mac or Windows PC with Docker Desktop is fine for trying it out.)
-- **A DeepInfra account and API key.**
+- **An AI provider:** a DeepInfra account and API key, or any OpenAI-compatible server, such as Ollama on a computer that can run AI models.
 - **For HTTPS:** a free DuckDNS name, or a domain you own (see below).
 
 ## Install
@@ -93,7 +94,7 @@ The last line prints a one-time **setup token**.
 Then:
 
 1. Open the address the installer showed you (`http://<the computer's IP address>:8090`, or your `https://` name) and paste the setup token to create the admin account.
-2. **Admin → Models:** paste your DeepInfra key and turn on a few models.
+2. **Admin → Models:** add a provider (paste your DeepInfra key, or see [AI providers](#ai-providers) for others) and turn on a few models.
 3. **Admin → Web search:** turn it on.
 4. **Admin → Speech** (optional): set up speech to text and text to speech; see [Speech to text](#speech-to-text) and [Text to speech](#text-to-speech).
 5. **Admin → Users:** add an account for each person. Each gets a temporary password and picks their own when they first sign in.
@@ -188,6 +189,57 @@ The first certificate takes about 15–20 minutes.
 - **No certificate after 30 minutes:** run `docker compose logs caddy` and check your DNS records.
 - **On a Mac:** in Docker Desktop, turn on **Settings → Advanced → Allow privileged port mapping**.
 
+## AI providers
+
+The admin sets up providers under **Admin → Models → Add provider**. Everyone on the server can then pick from all the models that are turned on, whichever provider they come from.
+
+Choose what you have, and CugaChat fills in as much as that provider tells it:
+
+| Provider | Filled in for you |
+|---|---|
+| **DeepInfra** | Everything, including zero data retention |
+| **OpenRouter** | Everything, including prices |
+| **Ollama** | Web search tools, vision, reasoning, and the context window (see below) |
+| **LM Studio** | Web search tools, vision, some reasoning, and the context window (see below) |
+| **llama.cpp** | Context window, web search tools, vision and reasoning |
+| **vLLM** | Context window |
+| **Other OpenAI-compatible server** | Only the models' names |
+
+DeepInfra only needs an API key. For the others, fill in:
+
+- **Name:** shown next to its models. You can add several of the same kind.
+- **Base URL:** the server's address, e.g. `http://192.168.1.50:11434` for Ollama. For "other" servers, it's the part before `/chat/completions`, usually ending in `/v1`.
+- **API key:** if the server needs one. It's stored encrypted.
+
+Press **Test** to check the connection, then **Save**. Its models appear in the same card, ready to turn on. If the server doesn't list its models, use **Add a model by name** under them.
+
+Open a model to see or change its details:
+
+- **Context window:** how much text the server runs the model with. This is often much less than the model's maximum, and if it's set too high here, the server may silently forget the start of long chats. Ollama and LM Studio only say what they use while a model is loaded, so CugaChat checks after each reply. Until it's known, 32,000 tokens (or the model's maximum, if that's less) is assumed.
+- **Web search tools, vision and reasoning**, if the model has them.
+- **Price**, so **Admin → Usage** can work out costs. OpenRouter reports the real cost of each reply, so that's used instead.
+
+What you set yourself is never overwritten. **Use that** goes back to what the server says.
+
+Good to know:
+
+- **DeepInfra's "zero data retention only" switch doesn't apply to servers you add.** Adding one means you trust it with your household's chats.
+- **OpenRouter** passes chats on to whichever company runs the model. For zero data retention, turn on ZDR for every model group in your [OpenRouter privacy settings](https://openrouter.ai/settings/privacy) and set Safety Retention to "ZDR only". Models without a ZDR option are still listed in CugaChat, but won't work in chats.
+- **`localhost` won't work.** Inside Docker, that's CugaChat itself. Use the computer's network address, even if it's the same computer.
+- **If the AI server also runs in Docker Compose on the same computer,** it can join CugaChat's network. Start CugaChat first, then add this to the end of the AI server's own compose file (not CugaChat's, which updates replace) and run `docker compose up -d` there:
+
+  ```yaml
+  networks:
+    default:
+      name: cugachat_default
+      external: true
+  ```
+
+  Then use its service name in the base URL, e.g. `http://ollama:11434`. It doesn't need to publish any ports.
+- **Ollama** only accepts connections from its own computer by default. Set `OLLAMA_HOST=0.0.0.0` to let CugaChat in, and `OLLAMA_CONTEXT_LENGTH` to choose the context window. It has no password, so this lets anyone on your network use it.
+- **llama.cpp:** start `llama-server` with `--host 0.0.0.0`, the context window (`-c 16384`), and `--jinja` for web search tools. `--api-key` adds a password.
+- If a server is turned off, its models stay in the list, and chats that use them say it can't be reached.
+
 ## Speech to text
 
 Turn on the microphone button under **Admin → Speech**. CugaChat doesn't do the transcribing itself: it sends the recording to a speech-to-text server you choose. Any server with an OpenAI-compatible transcription API works:
@@ -198,7 +250,7 @@ Turn on the microphone button under **Admin → Speech**. CugaChat doesn't do th
 Fill in:
 
 - **Base URL:** the address before `/audio/transcriptions`, usually ending in `/v1` (e.g. `http://192.168.1.50:8000/v1`).
-- **API key:** if the server needs one. It's stored encrypted, like your DeepInfra key.
+- **API key:** if the server needs one. It's stored encrypted, like your providers' keys.
 - **Model:** press **Load models** to pick from the server's list.
 - **Language** (optional) and the **longest recording** allowed.
 
@@ -260,7 +312,7 @@ On a Mac or Windows, run `./update.sh` yourself from time to time (no `sudo`). T
 - The database is backed up every night, and the last 14 days are kept. An admin can also press **Admin → System → Back up now**.
 - Backups stay on the same machine, so copy the `cugachat_cugachat-data` Docker volume somewhere else now and then, e.g. a NAS or USB drive.
 - Each person can export their own chats from **Settings**.
-- Keep a copy of the encryption key that protects your DeepInfra key, too: `docker compose cp cugachat:/keys/cugachat_secret .`. Without it, you'd just need to re-enter the API key.
+- Keep a copy of the encryption key that protects your API keys, too: `docker compose cp cugachat:/keys/cugachat_secret .`. Without it, you'd just need to re-enter them.
 - If someone forgets their password, an admin can reset it in **Admin → Users**.
 
 <details>

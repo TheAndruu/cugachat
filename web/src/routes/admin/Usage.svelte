@@ -19,6 +19,8 @@
     }
     return [...m.entries()].sort((a, b) => b[1].cost - a[1].cost);
   });
+  // Only name providers once there's more than one to tell apart.
+  const multiProvider = $derived(new Set(rows.map((r) => r.provider)).size > 1);
   const total = $derived(rows.reduce((s, r) => s + r.cost_cents, 0));
 
   $effect(() => {
@@ -50,9 +52,9 @@
         <span class="text-sm tabular-nums"><span class="text-muted">{fmt(u.tokens)} tokens ·</span> {dollars(u.cost)}</span>
       </div>
       <ul class="divide-y divide-line">
-        {#each u.rows as r (r.model_name)}
+        {#each u.rows as r (r.provider + ' ' + r.model_name)}
           <li class="flex items-center gap-2 px-4 py-2 text-sm">
-            <span class="min-w-0 flex-1 truncate">{r.model_name.split('/').pop()}</span>
+            <span class="min-w-0 flex-1 truncate">{r.model_name.split('/').pop()}{#if multiProvider}<span class="text-xs text-muted"> · {r.provider_name || r.provider}</span>{/if}</span>
             <span class="text-xs text-muted tabular-nums">{r.requests} req · {fmt(r.prompt_tokens)} in · {fmt(r.completion_tokens)} out</span>
             <span class="w-16 text-right tabular-nums">{dollars(r.cost_cents)}</span>
           </li>
@@ -61,4 +63,4 @@
     </section>
   {/each}
 </div>
-<p class="mt-4 text-xs text-muted">Costs use the provider's reported charge when available, otherwise its synced prices at the time of the request.</p>
+<p class="mt-4 text-xs text-muted">Costs use the provider's reported charge when available, otherwise the prices under Models at the time of the request.</p>

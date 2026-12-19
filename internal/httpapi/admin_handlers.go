@@ -150,7 +150,11 @@ func (s *Server) adminResetPassword(w http.ResponseWriter, r *http.Request) {
 // itself never leaves the server.
 type providerStatus struct {
 	provider.Info
-	Configured bool   `json:"configured"`
+	Custom     bool   `json:"custom"`             // a server the admin added
+	Kind       string `json:"kind,omitempty"`     // custom providers only: what kind of server
+	BaseURL    string `json:"base_url,omitempty"` // custom providers only
+	Configured bool   `json:"configured"`         // ready to use
+	HasKey     bool   `json:"has_key"`
 	Last4      string `json:"last4,omitempty"`
 	UpdatedAt  int64  `json:"updated_at,omitempty"`
 }
@@ -164,7 +168,7 @@ func (s *Server) providerStatus(ctx context.Context, p provider.Provider) (provi
 	if err != nil {
 		return st, err
 	}
-	st.Configured, st.Last4, st.UpdatedAt = true, pk.Last4, pk.UpdatedAt
+	st.Configured, st.HasKey, st.Last4, st.UpdatedAt = true, true, pk.Last4, pk.UpdatedAt
 	return st, nil
 }
 
@@ -177,6 +181,14 @@ func (s *Server) adminListProviders(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		out = append(out, st)
+	}
+	customs, err := s.Store.ListCustomProviders(r.Context())
+	if err != nil {
+		s.internalError(w, r, err)
+		return
+	}
+	for _, c := range customs {
+		out = append(out, customStatus(c))
 	}
 	writeJSON(w, http.StatusOK, out)
 }
@@ -224,9 +236,18 @@ func (s *Server) adminSetProviderKey(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, st)
 }
 
-// adminDeleteProviderKey removes a provider's key. Its models stay configured
-// but are hidden from users until a key is added again.
-func (s *Server) adminDeleteProviderKey(w http.ResponseWriter, r *http.Request) {
+// adminDeleteProvider removes a custom provider and its models. For a built-in
+// provider it removes the key: its models stay configured but are hidden from
+// users until a key is added again.
+func (s *Server) adminDeleteProvider(w http.ResponseWriter, r *http.Request) {
+	if id := r.PathValue("id"); s.Providers.Get(id) == nil {
+		if err := s.Store.DeleteCustomProvider(r.Context(), id); err != nil {
+			s.storeError(w, r, err)
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
 	p, ok := s.pathProvider(w, r)
 	if !ok {
 		return
@@ -253,7 +274,7 @@ func (s *Server) adminListModels(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) adminSyncModels(w http.ResponseWriter, r *http.Request) {
-	res, err := s.SyncModels(r.Context())
+	res, err := s.SyncModels(r.Context(), r.URL.Query().Get("provider"))
 	if err != nil {
 		writeError(w, http.StatusBadGateway, err.Error())
 		return
@@ -269,38 +290,56 @@ type SyncSummary struct {
 	Failed map[string]string `json:"failed"`
 }
 
-// ErrNoProviders means no provider has an API key yet, so there's nothing to sync.
-var ErrNoProviders = errors.New("add a provider API key first")
+// ErrNoProviders means no provider is set up yet, so there's nothing to sync.
+var ErrNoProviders = errors.New("add a provider first")
 
-// SyncModels refreshes the model list of every provider that has an API key
-// (also run daily). One provider failing doesn't stop the others.
-func (s *Server) SyncModels(ctx context.Context) (SyncSummary, error) {
+// SyncModels refreshes the model list of every provider that's set up (also
+// run daily), or just the one with the ID only, if it isn't empty. One
+// provider failing doesn't stop the others.
+func (s *Server) SyncModels(ctx context.Context, only string) (SyncSummary, error) {
 	sum := SyncSummary{SyncResult: store.SyncResult{AutoDisabled: []string{}}, Failed: map[string]string{}}
 	sys, err := s.Store.GetSystemSettings(ctx)
 	if err != nil {
 		return sum, err
 	}
 	tried := 0
+	record := func(id, name string, res store.SyncResult, err error) {
+		if err != nil {
+			s.Log.Warn("model sync failed", "provider", id, "err", err)
+			sum.Failed[name] = err.Error()
+			return
+		}
+		sum.Total += res.Total
+		sum.Added += res.Added
+		sum.AutoDisabled = append(sum.AutoDisabled, res.AutoDisabled...)
+	}
 	for _, p := range s.Providers.All() {
 		info := p.Info()
+		if only != "" && info.ID != only {
+			continue
+		}
 		key, err := s.Chat.APIKey(ctx, info.ID)
 		if errors.Is(err, provider.ErrNoKey) {
 			continue
 		}
 		tried++
-		if err != nil {
-			sum.Failed[info.Name] = err.Error()
+		var res store.SyncResult
+		if err == nil {
+			res, err = s.syncProvider(ctx, p, key, sys.ZDROnly)
+		}
+		record(info.ID, info.Name, res, err)
+	}
+	customs, err := s.Store.ListCustomProviders(ctx)
+	if err != nil {
+		return sum, err
+	}
+	for _, c := range customs {
+		if only != "" && c.ID != only {
 			continue
 		}
-		res, err := s.syncProvider(ctx, p, key, sys.ZDROnly)
-		if err != nil {
-			s.Log.Warn("model sync failed", "provider", info.ID, "err", err)
-			sum.Failed[info.Name] = err.Error()
-			continue
-		}
-		sum.Total += res.Total
-		sum.Added += res.Added
-		sum.AutoDisabled = append(sum.AutoDisabled, res.AutoDisabled...)
+		tried++
+		res, err := s.syncCustom(ctx, c)
+		record(c.ID, c.Name, res, err)
 	}
 	if tried == 0 {
 		return sum, ErrNoProviders
@@ -337,6 +376,8 @@ func (s *Server) adminUpdateModel(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Enabled     *bool   `json:"enabled"`
 		DisplayName *string `json:"display_name"`
+		store.ModelDetails
+		Reset []string `json:"reset"` // details to return to what the server said
 	}
 	if !readJSON(w, r, &req) {
 		return
@@ -352,12 +393,17 @@ func (s *Server) adminUpdateModel(w http.ResponseWriter, r *http.Request) {
 			s.internalError(w, r, err)
 			return
 		}
-		if sys.ZDROnly && !m.ZDR {
+		if !m.Allowed(sys.ZDROnly) {
 			writeError(w, http.StatusBadRequest, "this model isn't covered by zero data retention; turn off ZDR-only first if you really want it")
 			return
 		}
 		if !m.Available {
-			writeError(w, http.StatusBadRequest, "this model is no longer offered by "+s.Providers.Name(m.Provider))
+			names, err := s.providerNames(r.Context())
+			if err != nil {
+				s.internalError(w, r, err)
+				return
+			}
+			writeError(w, http.StatusBadRequest, "this model is no longer offered by "+names[m.Provider])
 			return
 		}
 	}
@@ -368,7 +414,16 @@ func (s *Server) adminUpdateModel(w http.ResponseWriter, r *http.Request) {
 		}
 		req.DisplayName = &d
 	}
-	if err := s.Store.UpdateModel(r.Context(), id, store.ModelPatch{Enabled: req.Enabled, DisplayName: req.DisplayName}); err != nil {
+	patch := store.ModelPatch{Enabled: req.Enabled, DisplayName: req.DisplayName}
+	// Built-in providers' details always follow their model list.
+	if m.Custom {
+		if msg := checkModelDetails(req.ModelDetails); msg != "" {
+			writeError(w, http.StatusBadRequest, msg)
+			return
+		}
+		patch.ModelDetails, patch.Reset = req.ModelDetails, req.Reset
+	}
+	if err := s.Store.UpdateModel(r.Context(), id, patch); err != nil {
 		s.storeError(w, r, err)
 		return
 	}
@@ -539,6 +594,14 @@ func (s *Server) adminUsage(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		s.internalError(w, r, err)
 		return
+	}
+	names, err := s.providerNames(r.Context())
+	if err != nil {
+		s.internalError(w, r, err)
+		return
+	}
+	for i := range rows {
+		rows[i].ProviderName = names[rows[i].Provider]
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"month": start.Format("2006-01"), "rows": rows})
 }

@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"cugachat/internal/provider"
+	"cugachat/internal/provider/custom"
 	"cugachat/internal/secrets"
 	"cugachat/internal/store"
 	"cugachat/internal/textextract"
@@ -69,6 +70,45 @@ func (s *Service) APIKey(ctx context.Context, providerID string) (string, error)
 		return "", err
 	}
 	return string(b), nil
+}
+
+// Connect returns the provider with the given ID and its decrypted API key,
+// which is "" for a custom provider without one.
+func (s *Service) Connect(ctx context.Context, providerID string) (provider.Chatter, string, error) {
+	if p := s.Providers.Get(providerID); p != nil {
+		key, err := s.APIKey(ctx, providerID)
+		return p, key, err
+	}
+	c, err := s.Store.GetCustomProvider(ctx, providerID)
+	if errors.Is(err, store.ErrNotFound) {
+		return nil, "", errors.New("this model's provider was removed; pick another model")
+	}
+	if err != nil {
+		return nil, "", err
+	}
+	return s.ConnectCustom(c)
+}
+
+// ConnectCustom is Connect for a custom provider that's already loaded.
+func (s *Service) ConnectCustom(c *store.CustomProvider) (*custom.Server, string, error) {
+	key := ""
+	if len(c.KeyEnc) > 0 {
+		b, err := s.Secrets.Open(c.KeyEnc)
+		if err != nil {
+			return nil, "", err
+		}
+		key = string(b)
+	}
+	return &custom.Server{Kind: c.Kind, Name: c.Name, BaseURL: c.BaseURL}, key, nil
+}
+
+// patience is how long to wait for a title or summary. The admin's own server
+// may be slow, or busy writing the reply.
+func patience(m *store.Model, usual time.Duration) time.Duration {
+	if m.Custom {
+		return 10 * time.Minute
+	}
+	return usual
 }
 
 type StartParams struct {
@@ -126,6 +166,7 @@ func (s *Service) run(ctx context.Context, g *Generation, p StartParams) {
 	switch {
 	case err == nil:
 		finish("done", "")
+		go s.learnContext(p.Model) // the chat is free for the next message meanwhile
 	case ctx.Err() != nil && s.Hub.ShuttingDown():
 		finish("interrupted", "The server restarted while this reply was being written.")
 	case errors.Is(ctx.Err(), context.Canceled):
@@ -133,8 +174,33 @@ func (s *Service) run(ctx context.Context, g *Generation, p StartParams) {
 	case errors.Is(ctx.Err(), context.DeadlineExceeded):
 		finish("error", "The reply took too long and was cut off.")
 	default:
-		s.Log.Warn("generation failed", "conversation", p.Conv.ID, "model", p.Model.Name, "err", err)
+		s.Log.Warn("generation failed", "conversation", p.Conv.ID, "model", p.Model.Name, "err", err, "cause", errors.Unwrap(err))
 		finish("error", err.Error())
+	}
+}
+
+// learnContext asks a custom provider which context it's running a model with.
+// Ollama and LM Studio only say while it's loaded, as it is after a reply.
+func (s *Service) learnContext(m *store.Model) {
+	if !m.Custom {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	prov, key, err := s.Connect(ctx, m.Provider)
+	if err != nil {
+		return
+	}
+	srv, ok := prov.(*custom.Server)
+	if !ok {
+		return
+	}
+	n := srv.LoadedContext(ctx, key, m.Name)
+	if n <= 0 || (m.Detected.ContextLength != nil && *m.Detected.ContextLength == n) {
+		return
+	}
+	if err := s.Store.SetDetectedContext(ctx, m.ID, n); err != nil {
+		s.Log.Warn("save detected context", "model", m.Name, "err", err)
 	}
 }
 
@@ -143,11 +209,7 @@ func (s *Service) generate(ctx context.Context, g *Generation, p StartParams, ts
 	if err != nil {
 		return err
 	}
-	prov := s.Providers.Get(p.Model.Provider)
-	if prov == nil {
-		return fmt.Errorf("unknown provider %q", p.Model.Provider)
-	}
-	apiKey, err := s.APIKey(ctx, p.Model.Provider)
+	prov, apiKey, err := s.Connect(ctx, p.Model.Provider)
 	if err != nil {
 		return err
 	}
@@ -217,15 +279,15 @@ func (s *Service) generate(ctx context.Context, g *Generation, p StartParams, ts
 		s.Log.Warn("load summaries", "conversation", p.Conv.ID, "err", err)
 	}
 	// Summaries are written by the model behind the latest reply (see summarizer).
-	prevModel, prevTools := "", false
+	prevProvider, prevModel, prevTools := "", "", false
 	for i := len(history) - 1; i >= 0; i-- {
 		if m := history[i]; m.Role == "assistant" && m.ModelName != "" {
-			prevModel, prevTools = m.ModelName, m.WebSearch && sys.WebSearchEnabled
+			prevProvider, prevModel, prevTools = m.Provider, m.ModelName, m.WebSearch && sys.WebSearchEnabled
 			break
 		}
 	}
 	msgs, saved, step := fitContext(ctx, s.systemPrompt(p, sys, useTools, extraSystem), items, sums,
-		p.Model.ContextLength, s.summarizer(p, sys, prevModel, prevTools))
+		p.Model.ContextLength, s.summarizer(p, sys, prevProvider, prevModel, prevTools))
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}
@@ -353,7 +415,7 @@ func (s *Service) recordUsage(userID int64, msgID *string, m *store.Model, kind 
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	if err := s.Store.RecordUsage(ctx, store.UsageRow{UserID: userID, MessageID: msgID, ModelName: m.Name, Kind: kind,
+	if err := s.Store.RecordUsage(ctx, store.UsageRow{UserID: userID, MessageID: msgID, Provider: m.Provider, ModelName: m.Name, Kind: kind,
 		PromptTokens: u.PromptTokens, CompletionTokens: u.CompletionTokens, CostCents: cost}); err != nil {
 		s.Log.Error("record usage", "err", err)
 	}
@@ -595,44 +657,45 @@ func pastedPages(pages []*fetch.Page, contextLen int) []string {
 // --- titles ---
 
 func (s *Service) makeTitle(p StartParams, first *store.Message, sys store.SystemSettings, g *Generation) {
-	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
-	defer cancel()
 	model := p.Model
 	if sys.TitleModelID != 0 {
-		if m, err := s.Store.GetModel(ctx, sys.TitleModelID); err == nil && m.Usable(sys.ZDROnly) {
+		if m, err := s.Store.GetModel(context.Background(), sys.TitleModelID); err == nil && m.Usable(sys.ZDROnly) {
 			model = m
 		}
 	}
+	ctx, cancel := context.WithTimeout(context.Background(), patience(model, 60*time.Second))
+	defer cancel()
 	title := fallbackTitle(first.Content, first.Attachments)
-	if prov := s.Providers.Get(model.Provider); prov != nil {
-		if key, err := s.APIKey(ctx, model.Provider); err == nil {
-			text := textextract.Truncate(first.Content, 2000)
-			res, err := prov.ChatStream(ctx, key, provider.ChatRequest{
-				Model: model.Name,
-				// Generous: reasoning models spend tokens thinking before the title.
-				MaxTokens: 1024,
-				// Titles don't need thinking: off where possible, else minimal.
-				ReasoningEffort: model.EffortFor(""),
-				Messages: []provider.Message{
-					{Role: "system", Content: "Write a short title (2 to 6 words) for a chat that begins with the user's message below. Reply with the title only: no quotes, no trailing punctuation."},
-					{Role: "user", Content: text},
-				},
-			}, func(provider.Delta) {})
-			if err == nil {
-				if res.Usage != nil {
-					s.recordUsage(p.User.ID, nil, model, "title", *res.Usage)
-				}
-				if t := cleanTitle(res.Content); t != "" {
-					title = t
-				} else {
-					s.Log.Debug("title model returned no text; using fallback", "model", model.Name)
-				}
-			} else {
-				s.Log.Debug("title generation failed", "err", err)
+	if prov, key, err := s.Connect(ctx, model.Provider); err == nil {
+		text := textextract.Truncate(first.Content, 2000)
+		res, err := prov.ChatStream(ctx, key, provider.ChatRequest{
+			Model: model.Name,
+			// Generous: reasoning models spend tokens thinking before the title.
+			MaxTokens: 1024,
+			// Titles don't need thinking: off where possible, else minimal.
+			ReasoningEffort: model.EffortFor(""),
+			Messages: []provider.Message{
+				{Role: "system", Content: "Write a short title (2 to 6 words) for a chat that begins with the user's message below. Reply with the title only: no quotes, no trailing punctuation."},
+				{Role: "user", Content: text},
+			},
+		}, func(provider.Delta) {})
+		if err == nil {
+			if res.Usage != nil {
+				s.recordUsage(p.User.ID, nil, model, "title", *res.Usage)
 			}
+			if t := cleanTitle(res.Content); t != "" {
+				title = t
+			} else {
+				s.Log.Debug("title model returned no text; using fallback", "model", model.Name)
+			}
+		} else {
+			s.Log.Debug("title generation failed", "err", err)
 		}
 	}
-	if err := s.Store.SetTitleIfEmpty(ctx, p.Conv.ID, title); err != nil {
+	// A fresh context: the title request may have used up the other one.
+	sctx, stop := context.WithTimeout(context.Background(), 10*time.Second)
+	defer stop()
+	if err := s.Store.SetTitleIfEmpty(sctx, p.Conv.ID, title); err != nil {
 		s.Log.Error("save title", "err", err)
 		return
 	}
