@@ -11,11 +11,12 @@ It's like ChatGPT or Chatbox, but:
 ## Features
 
 - **Accounts for everyone.** The admin creates an account for each person. Everyone has their own private chats, which stay in sync across their phone, tablet and computer.
+- **Many AI providers:** supports DeepInfra, OpenRouter, Ollama, LM Studio, llama.cpp, vLLM and other OpenAI-compatible servers (see [AI providers](#ai-providers)).
 - **Simple chat:** pick a model (with its price and abilities shown), and set how much it should "think" for models that can reason.
 - **Web search and reading links.** It can search the web and read pages you link to, through its own private search engine ([SearXNG](https://github.com/searxng/searxng)), so your searches don't go to an ad company.
 - **Attach photos, PDFs and text files.** Paste or drag them into the message box.
-- **Talk instead of type.** A microphone button turns speech into text you can edit before sending. It works with any OpenAI-compatible speech-to-text server, including one running on your own computer, so your voice never has to leave the house (see [Speech to text](#speech-to-text)).
-- **Listen to replies.** A speaker button under each reply reads it aloud, through any OpenAI-compatible text-to-speech server (see [Text to speech](#text-to-speech)).
+- **Speech to text:** talk instead of type. A microphone button turns speech into text you can edit before sending. It works with any OpenAI-compatible speech-to-text server, including one running on your own computer, so your voice never has to leave the house (see [Speech to text](#speech-to-text)).
+- **Text to speech:** listen to replies. A speaker button under each reply reads it aloud, through any OpenAI-compatible text-to-speech server (see [Text to speech](#text-to-speech)).
 - **Print or save a reply.** A printer button under each reply opens it as a clean page, to print, save as a PDF or download as Markdown.
 - **Organize:** folders, pinned chats, search across all your chats, and a trash that keeps deleted chats for 30 days.
 - **Edit and retry:** edit a message or regenerate a reply, and flip between versions.
