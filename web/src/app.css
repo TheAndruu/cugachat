@@ -358,6 +358,11 @@ body {
 }
 
 /* --- printing a reply (PrintView.svelte) --- */
+/* Clear of the notch on a phone on its side, as #app is. */
+.print-view {
+  padding-left: env(safe-area-inset-left);
+  padding-right: env(safe-area-inset-right);
+}
 /* Always the light colors, on white, so the preview matches the paper. */
 .paper {
   --bg: #ffffff;
