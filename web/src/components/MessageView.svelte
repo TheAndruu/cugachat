@@ -78,11 +78,11 @@
 {#snippet switcher()}
   {#if siblingCount > 1}
     <div class="flex items-center text-xs text-muted">
-      <button class="icon-btn size-7" disabled={siblingIndex === 0 || busy} onclick={() => onSwitch(-1)} aria-label="Previous version">
+      <button class="icon-btn size-8" disabled={siblingIndex === 0 || busy} onclick={() => onSwitch(-1)} aria-label="Previous version">
         <Icon name="left" size={16} />
       </button>
       <span class="tabular-nums">{siblingIndex + 1}/{siblingCount}</span>
-      <button class="icon-btn size-7" disabled={siblingIndex === siblingCount - 1 || busy} onclick={() => onSwitch(1)} aria-label="Next version">
+      <button class="icon-btn size-8" disabled={siblingIndex === siblingCount - 1 || busy} onclick={() => onSwitch(1)} aria-label="Next version">
         <Icon name="right" size={16} />
       </button>
     </div>
@@ -214,9 +214,10 @@
 
     {#if !streaming}
       <div class="mt-1 flex items-center gap-0.5 text-muted">
+        <!-- Kept away from Read aloud, so it isn't tapped by accident. -->
+        <button class="icon-btn size-8" onclick={onRegenerate} disabled={busy} aria-label="Regenerate reply"><Icon name="refresh" size={16} /></button>
         {@render switcher()}
         <button class="icon-btn size-8" onclick={copy} aria-label="Copy reply"><Icon name={copied ? 'check' : 'copy'} size={16} /></button>
-        <button class="icon-btn size-8" onclick={onRegenerate} disabled={busy} aria-label="Regenerate reply"><Icon name="refresh" size={16} /></button>
         {#if reading || canRead}
           <button
             class="icon-btn size-8 {reading ? 'text-accent' : ''}"
