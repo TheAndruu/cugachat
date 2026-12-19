@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"slices"
-	"strings"
 )
 
 // ModelDetails are what a custom provider's model can do and costs. The admin
@@ -93,14 +92,23 @@ func loadDetails(ctx context.Context, tx *sql.Tx, id int64) (detected DetectedDe
 	return detected, edited, err
 }
 
-// setColumns updates a model's columns; the names come from this file.
+// setColumns updates the given columns of a model and leaves the others as
+// they are: a missing one is passed as NULL.
 func setColumns(ctx context.Context, tx *sql.Tx, id int64, cols map[string]any) error {
-	var sets []string
-	var args []any
-	for name, v := range cols {
-		sets, args = append(sets, name+" = ?"), append(args, v)
-	}
-	_, err := tx.ExecContext(ctx, `UPDATE models SET `+strings.Join(sets, ", ")+` WHERE id = ?`, append(args, id)...)
+	_, err := tx.ExecContext(ctx, `UPDATE models SET
+			context_length = COALESCE(?, context_length),
+			supports_tools = COALESCE(?, supports_tools),
+			supports_vision = COALESCE(?, supports_vision),
+			reasoning = COALESCE(?, reasoning),
+			input_cents_per_mtok = COALESCE(?, input_cents_per_mtok),
+			output_cents_per_mtok = COALESCE(?, output_cents_per_mtok),
+			cached_input_cents_per_mtok = COALESCE(?, cached_input_cents_per_mtok),
+			detected = COALESCE(?, detected),
+			edited = COALESCE(?, edited)
+		WHERE id = ?`,
+		cols["context_length"], cols["supports_tools"], cols["supports_vision"], cols["reasoning"],
+		cols["input_cents_per_mtok"], cols["output_cents_per_mtok"], cols["cached_input_cents_per_mtok"],
+		cols["detected"], cols["edited"], id)
 	return err
 }
 
