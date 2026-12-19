@@ -253,12 +253,12 @@
         </button>
         <span class="sr-only" role="status">{armed ? 'Tap again to regenerate' : ''}</span>
         {@render switcher()}
-        <button class="icon-btn size-8" onclick={copy} aria-label="Copy reply"><Icon name={copied ? 'check' : 'copy'} size={20} /></button>
         {#if parts.content}
           <button class="icon-btn size-8" onclick={() => (printing = true)} aria-label="Print or save reply" title="Print or save">
             <Icon name="printer" size={20} />
           </button>
         {/if}
+        <button class="icon-btn size-8" onclick={copy} aria-label="Copy reply"><Icon name={copied ? 'check' : 'copy'} size={20} /></button>
         {#if reading || canRead}
           <button
             class="icon-btn size-8 {reading ? 'text-accent' : ''}"
