@@ -35,7 +35,16 @@ jobs:
       - id: version
         name: Pick the version (once, so images and release agree)
         run: |
-          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then v="${GITHUB_REF_NAME}"; else v="$(date -u +%Y.%m.%d)-${GITHUB_SHA::7}"; fi
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+            v="${GITHUB_REF_NAME}"
+            # Others may not get a matching image tag, and a pre-release mustn't become :stable.
+            if ! [[ "$v" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; then
+              echo "::error::Version tags must look like v1.2.3, not $v"
+              exit 1
+            fi
+          else
+            v="$(date -u +%Y.%m.%d)-${GITHUB_SHA::7}"
+          fi
           echo "version=$v" >> "$GITHUB_OUTPUT"
       - uses: docker/login-action@v4
         with:

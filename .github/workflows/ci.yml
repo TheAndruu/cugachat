@@ -78,6 +78,11 @@ jobs:
           cd deploy
           docker compose -f compose.yml config -q
           COMPOSE_PROFILES=https CUGACHAT_HOST=chat.example.com docker compose -f compose.yml config -q
+      # release.yml runs this only after moving :stable, too late to find a bug.
+      - name: Check the release notes script
+        run: |
+          .github/release-notes.sh HEAD HEAD v1.2.3 # nothing new
+          .github/release-notes.sh no-such-tag HEAD 2026.01.01-abc1234 # no previous release
 
   docker:
     runs-on: ubuntu-latest
