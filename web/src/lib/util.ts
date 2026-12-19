@@ -109,13 +109,16 @@ export function contextLabel(n: number) {
   return n >= 1000 ? Math.round(n / 1000) + "k" : String(n || "—");
 }
 
-/** A chat title as a file name, without the extension. */
+/**
+ * A chat title as a file name, without the extension. 60 characters of at most
+ * 4 bytes each, plus ".md", stay under the usual 255-byte limit.
+ */
 export function fileName(title: string): string {
   const clean = title
     .replace(/[\x00-\x1f\x7f<>:"/\\|?*]+/g, " ")
     .replace(/\s+/g, " ")
     .replace(/^[ .]+/, "");
-  return [...clean].slice(0, 80).join("").replace(/[ .]+$/, "") || "Reply";
+  return [...clean].slice(0, 60).join("").replace(/[ .]+$/, "") || "Reply";
 }
 
 /**

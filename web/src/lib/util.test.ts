@@ -9,8 +9,10 @@ describe('fileName', () => {
     expect(fileName('TCP/IP: what\nis "it"?')).toBe('TCP IP what is it');
     expect(fileName('..hidden..')).toBe('hidden');
   });
-  it('limits the length without splitting an emoji', () => {
-    expect(fileName('🎉'.repeat(100))).toBe('🎉'.repeat(80));
+  it('fits the 255-byte limit on file names, even when all emoji', () => {
+    const name = fileName('🎉'.repeat(100));
+    expect(name).toBe('🎉'.repeat(60));
+    expect(new TextEncoder().encode(name + '.md').length).toBeLessThanOrEqual(255);
   });
   it('falls back when nothing is left', () => {
     expect(fileName(' ?? ')).toBe('Reply');
