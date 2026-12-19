@@ -1,5 +1,17 @@
 import { describe, expect, it } from 'vitest';
-import { fileName, priceLabel } from './util';
+import { fileName, isIOS, priceLabel } from './util';
+
+describe('isIOS', () => {
+  const mac = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15';
+  it('is true on iPhones and iPads, including iPads that say they are Macs', () => {
+    expect(isIOS({ userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_7 like Mac OS X)', maxTouchPoints: 5 })).toBe(true);
+    expect(isIOS({ userAgent: mac, maxTouchPoints: 5 })).toBe(true);
+  });
+  it('is false on Macs and Android', () => {
+    expect(isIOS({ userAgent: mac, maxTouchPoints: 0 })).toBe(false);
+    expect(isIOS({ userAgent: 'Mozilla/5.0 (Linux; Android 16)', maxTouchPoints: 5 })).toBe(false);
+  });
+});
 
 describe('priceLabel', () => {
   it('shows both prices, or nothing when there are none', () => {

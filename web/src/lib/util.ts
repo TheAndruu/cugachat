@@ -89,6 +89,11 @@ export function snippetHtml(s: string) {
 
 export const isTouch = () => window.matchMedia("(pointer: coarse)").matches;
 
+/** iPhone or iPad. iPads call themselves Macs, but no Mac has a touch screen. */
+export function isIOS(nav: Pick<Navigator, "userAgent" | "maxTouchPoints"> = navigator): boolean {
+  return /iPhone|iPad|iPod/.test(nav.userAgent) || (/Macintosh/.test(nav.userAgent) && nav.maxTouchPoints > 1);
+}
+
 export function dollars(cents: number) {
   const d = cents / 100;
   if (d === 0) return "$0";
