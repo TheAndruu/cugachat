@@ -79,11 +79,11 @@
   {#if siblingCount > 1}
     <div class="flex items-center text-xs text-muted">
       <button class="icon-btn size-8" disabled={siblingIndex === 0 || busy} onclick={() => onSwitch(-1)} aria-label="Previous version">
-        <Icon name="left" size={16} />
+        <Icon name="left" size={20} />
       </button>
       <span class="tabular-nums">{siblingIndex + 1}/{siblingCount}</span>
       <button class="icon-btn size-8" disabled={siblingIndex === siblingCount - 1 || busy} onclick={() => onSwitch(1)} aria-label="Next version">
-        <Icon name="right" size={16} />
+        <Icon name="right" size={20} />
       </button>
     </div>
   {/if}
@@ -124,8 +124,8 @@
     {#if !editing}
       <div class="mt-1 flex items-center gap-0.5 opacity-100 transition-opacity sm:opacity-0 sm:group-hover:opacity-100 sm:focus-within:opacity-100">
         {@render switcher()}
-        <button class="icon-btn size-8" onclick={startEdit} disabled={busy} aria-label="Edit message"><Icon name="edit" size={16} /></button>
-        <button class="icon-btn size-8" onclick={() => copyText(message.content)} aria-label="Copy message"><Icon name="copy" size={16} /></button>
+        <button class="icon-btn size-8" onclick={startEdit} disabled={busy} aria-label="Edit message"><Icon name="edit" size={20} /></button>
+        <button class="icon-btn size-8" onclick={() => copyText(message.content)} aria-label="Copy message"><Icon name="copy" size={20} /></button>
       </div>
     {/if}
   </div>
@@ -215,9 +215,9 @@
     {#if !streaming}
       <div class="mt-1 flex items-center gap-0.5 text-muted">
         <!-- Kept away from Read aloud, so it isn't tapped by accident. -->
-        <button class="icon-btn size-8" onclick={onRegenerate} disabled={busy} aria-label="Regenerate reply"><Icon name="refresh" size={16} /></button>
+        <button class="icon-btn size-8" onclick={onRegenerate} disabled={busy} aria-label="Regenerate reply"><Icon name="refresh" size={20} /></button>
         {@render switcher()}
-        <button class="icon-btn size-8" onclick={copy} aria-label="Copy reply"><Icon name={copied ? 'check' : 'copy'} size={16} /></button>
+        <button class="icon-btn size-8" onclick={copy} aria-label="Copy reply"><Icon name={copied ? 'check' : 'copy'} size={20} /></button>
         {#if reading || canRead}
           <button
             class="icon-btn size-8 {reading ? 'text-accent' : ''}"
@@ -225,7 +225,7 @@
             aria-label={reading ? 'Stop reading' : 'Read aloud'}
             title={reading ? 'Stop reading' : 'Read aloud'}
           >
-            <Icon name={reading ? 'stop' : 'speaker'} size={16} class={reading && speaker.loading ? 'animate-pulse' : ''} />
+            <Icon name={reading ? 'stop' : 'speaker'} size={20} class={reading && speaker.loading ? 'animate-pulse' : ''} />
           </button>
         {/if}
         {#if message.model_name}
