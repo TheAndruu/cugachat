@@ -104,6 +104,12 @@ export function pricePerM(cents: number) {
   return "$" + (d >= 1 ? d.toFixed(2) : Number(d.toPrecision(2)).toString());
 }
 
+/** Input and output prices, or "" when neither is known (or it's free). */
+export function priceLabel(m: { input_cents_per_mtok: number; output_cents_per_mtok: number }) {
+  if (!m.input_cents_per_mtok && !m.output_cents_per_mtok) return "";
+  return `${pricePerM(m.input_cents_per_mtok)} in · ${pricePerM(m.output_cents_per_mtok)} out per 1M tokens`;
+}
+
 /** A context length, e.g. 131072 → "131k". */
 export function contextLabel(n: number) {
   return n >= 1000 ? Math.round(n / 1000) + "k" : String(n || "—");

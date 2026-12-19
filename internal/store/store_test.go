@@ -64,7 +64,7 @@ func TestBranchingTree(t *testing.T) {
 
 	// Regenerate the first reply: a sibling of a1.
 	time.Sleep(2 * time.Millisecond)
-	a1b, err := s.CreateRegeneration(ctx, c.ID, u1.ID, "m", false)
+	a1b, err := s.CreateRegeneration(ctx, c.ID, u1.ID, "deepinfra", "m", false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -253,5 +253,47 @@ func TestBackupKeepsOnePerDay(t *testing.T) {
 	files, _ = ListBackups(dir)
 	if len(files) != 3 || files[0].Name != name2 || files[2].Name != "cugachat-20261202-150000.db" {
 		t.Fatalf("after second backup today: %+v", files)
+	}
+}
+
+// Messages and usage from before custom providers were all DeepInfra's.
+func TestProviderBackfill(t *testing.T) {
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "old.db")
+	s, err := Open(ctx, path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	u := mustUser(t, s, "old")
+	// Back to the schema before migration 006, with a row in it.
+	for _, q := range []string{
+		`DROP TABLE custom_providers`,
+		`ALTER TABLE models DROP COLUMN manual`,
+		`ALTER TABLE messages DROP COLUMN provider`,
+		`ALTER TABLE usage DROP COLUMN provider`,
+		`DELETE FROM schema_migrations WHERE version = '006_custom_providers'`,
+		`INSERT INTO conversations (id, user_id, created_at, updated_at) VALUES ('c', 1, 1, 1)`,
+		`INSERT INTO messages (id, conversation_id, role, model_name, created_at) VALUES ('q', 'c', 'user', '', 1), ('a', 'c', 'assistant', 'm', 2)`,
+		`INSERT INTO usage (user_id, model_name, kind, created_at) VALUES (1, 'm', 'chat', 5)`,
+	} {
+		if _, err := s.DB.ExecContext(ctx, q); err != nil {
+			t.Fatalf("%s: %v", q, err)
+		}
+	}
+	s.Close()
+	if s, err = Open(ctx, path); err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	a, err := s.GetMessage(ctx, "a")
+	if err != nil || a.Provider != "deepinfra" {
+		t.Fatalf("%+v %v", a, err)
+	}
+	if q, _ := s.GetMessage(ctx, "q"); q.Provider != "" {
+		t.Fatalf("user message has provider %q", q.Provider)
+	}
+	rows, err := s.UsageBetween(ctx, 0, 10)
+	if err != nil || len(rows) != 1 || rows[0].Provider != "deepinfra" || rows[0].UserID != u.ID {
+		t.Fatalf("%+v %v", rows, err)
 	}
 }

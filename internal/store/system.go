@@ -170,7 +170,13 @@ func (s *Store) GetProviderKey(ctx context.Context, id string) (*ProviderKey, er
 }
 
 func (s *Store) SetProviderKey(ctx context.Context, id string, enc []byte, last4 string) error {
-	_, err := s.DB.ExecContext(ctx, `INSERT INTO providers(id, api_key_enc, api_key_last4, updated_at) VALUES (?, ?, ?, ?)
+	return setProviderKey(ctx, s.DB, id, enc, last4)
+}
+
+func setProviderKey(ctx context.Context, db interface {
+	ExecContext(context.Context, string, ...any) (sql.Result, error)
+}, id string, enc []byte, last4 string) error {
+	_, err := db.ExecContext(ctx, `INSERT INTO providers(id, api_key_enc, api_key_last4, updated_at) VALUES (?, ?, ?, ?)
 		ON CONFLICT(id) DO UPDATE SET api_key_enc = excluded.api_key_enc, api_key_last4 = excluded.api_key_last4, updated_at = excluded.updated_at`,
 		id, enc, last4, now())
 	return err
@@ -202,7 +208,14 @@ type Model struct {
 	// Prices above are what's charged now, after Discount (fraction off list).
 	Discount                float64 `json:"discount"`
 	CachedInputCentsPerMTok float64 `json:"cached_input_cents_per_mtok"`
-	// ProviderConfigured is true when the model's provider has an API key.
+	// Custom is true for a model on a server the admin added. The admin vouches
+	// for that server, so the ZDR-only policy doesn't apply, and fills in the
+	// model's details.
+	Custom bool `json:"custom"`
+	// Manual is true when the admin typed the model's name.
+	Manual bool `json:"manual"`
+	// ProviderConfigured is true when the model's provider has an API key, or
+	// is a server the admin added (those may need none).
 	ProviderConfigured bool `json:"provider_configured"`
 	// Reasoning says how reasoning can be controlled: ReasoningNone,
 	// ReasoningEffort or ReasoningToggle.
@@ -253,18 +266,25 @@ func (m *Model) Label() string {
 
 // Usable reports whether users may chat with the model under the given policy.
 func (m *Model) Usable(zdrOnly bool) bool {
-	return m.Enabled && m.Available && m.ProviderConfigured && (m.ZDR || !zdrOnly)
+	return m.Enabled && m.Available && m.ProviderConfigured && m.Allowed(zdrOnly)
+}
+
+// Allowed reports whether the ZDR-only policy lets the model be turned on.
+func (m *Model) Allowed(zdrOnly bool) bool {
+	return m.ZDR || m.Custom || !zdrOnly
 }
 
 const modelCols = `id, provider, name, display_name, description, enabled, zdr, available, deprecated, replaced_by,
 	supports_tools, supports_vision, context_length, input_cents_per_mtok, output_cents_per_mtok, discount, cached_input_cents_per_mtok,
+	manual, EXISTS (SELECT 1 FROM custom_providers c WHERE c.id = models.provider AND c.deleted_at IS NULL),
 	EXISTS (SELECT 1 FROM providers p WHERE p.id = models.provider AND length(p.api_key_enc) > 0), COALESCE(reasoning, ''), flag, synced_at`
 
 func scanModel(row interface{ Scan(...any) error }) (*Model, error) {
 	var m Model
 	err := row.Scan(&m.ID, &m.Provider, &m.Name, &m.DisplayName, &m.Description, &m.Enabled, &m.ZDR, &m.Available,
 		&m.Deprecated, &m.ReplacedBy, &m.SupportsTools, &m.SupportsVision, &m.ContextLength, &m.InputCentsPerMTok, &m.OutputCentsPerMTok,
-		&m.Discount, &m.CachedInputCentsPerMTok, &m.ProviderConfigured, &m.Reasoning, &m.Flag, &m.SyncedAt)
+		&m.Discount, &m.CachedInputCentsPerMTok, &m.Manual, &m.Custom, &m.ProviderConfigured, &m.Reasoning, &m.Flag, &m.SyncedAt)
+	m.ProviderConfigured = m.ProviderConfigured || m.Custom
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
 	}
@@ -397,6 +417,19 @@ func (s *Store) SyncModels(ctx context.Context, provider string, list []SyncedMo
 type ModelPatch struct {
 	Enabled     *bool
 	DisplayName *string
+	// The rest only apply to custom providers' models.
+	ModelDetails
+}
+
+// ModelDetails are what the admin fills in for a custom provider's model.
+type ModelDetails struct {
+	ContextLength           *int     `json:"context_length"`
+	SupportsTools           *bool    `json:"supports_tools"`
+	SupportsVision          *bool    `json:"supports_vision"`
+	Reasoning               *string  `json:"reasoning"`
+	InputCentsPerMTok       *float64 `json:"input_cents_per_mtok"`
+	OutputCentsPerMTok      *float64 `json:"output_cents_per_mtok"`
+	CachedInputCentsPerMTok *float64 `json:"cached_input_cents_per_mtok"`
 }
 
 func (s *Store) UpdateModel(ctx context.Context, id int64, p ModelPatch) error {
@@ -410,6 +443,27 @@ func (s *Store) UpdateModel(ctx context.Context, id int64, p ModelPatch) error {
 	if p.DisplayName != nil {
 		sets, args = append(sets, "display_name = ?"), append(args, *p.DisplayName)
 	}
+	if p.ContextLength != nil {
+		sets, args = append(sets, "context_length = ?"), append(args, *p.ContextLength)
+	}
+	if p.SupportsTools != nil {
+		sets, args = append(sets, "supports_tools = ?"), append(args, boolInt(*p.SupportsTools))
+	}
+	if p.SupportsVision != nil {
+		sets, args = append(sets, "supports_vision = ?"), append(args, boolInt(*p.SupportsVision))
+	}
+	if p.Reasoning != nil {
+		sets, args = append(sets, "reasoning = ?"), append(args, *p.Reasoning)
+	}
+	if p.InputCentsPerMTok != nil {
+		sets, args = append(sets, "input_cents_per_mtok = ?"), append(args, *p.InputCentsPerMTok)
+	}
+	if p.OutputCentsPerMTok != nil {
+		sets, args = append(sets, "output_cents_per_mtok = ?"), append(args, *p.OutputCentsPerMTok)
+	}
+	if p.CachedInputCentsPerMTok != nil {
+		sets, args = append(sets, "cached_input_cents_per_mtok = ?"), append(args, *p.CachedInputCentsPerMTok)
+	}
 	if len(sets) == 0 {
 		return nil
 	}
@@ -418,8 +472,10 @@ func (s *Store) UpdateModel(ctx context.Context, id int64, p ModelPatch) error {
 	return affected(res, err)
 }
 
-// DisableNonZDR disables every enabled non-ZDR model (used when ZDR-only is switched on).
+// DisableNonZDR disables every enabled non-ZDR model (used when ZDR-only is
+// switched on), except on servers the admin added.
 func (s *Store) DisableNonZDR(ctx context.Context) error {
-	_, err := s.DB.ExecContext(ctx, `UPDATE models SET enabled = 0, flag = 'not_zdr' WHERE enabled = 1 AND zdr = 0`)
+	_, err := s.DB.ExecContext(ctx, `UPDATE models SET enabled = 0, flag = 'not_zdr' WHERE enabled = 1 AND zdr = 0
+		AND provider NOT IN (SELECT id FROM custom_providers)`)
 	return err
 }

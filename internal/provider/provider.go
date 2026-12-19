@@ -102,13 +102,18 @@ type Result struct {
 	FinishReason string
 }
 
-// Provider is one inference service (DeepInfra today; OpenRouter etc. later).
-// Each provider has its own admin-configured API key and model list; users see
-// the enabled models of every configured provider as one list.
+// Chatter streams a completion, calling onDelta for each increment.
+type Chatter interface {
+	ChatStream(ctx context.Context, apiKey string, req ChatRequest, onDelta func(Delta)) (*Result, error)
+}
+
+// Provider is an inference service this build knows about (DeepInfra), whose
+// model list says what each model can do. Servers the admin adds are in
+// provider/custom instead. Users see the enabled models of every configured
+// provider as one list.
 type Provider interface {
 	Info() Info
-	// ChatStream streams a completion, calling onDelta for each increment.
-	ChatStream(ctx context.Context, apiKey string, req ChatRequest, onDelta func(Delta)) (*Result, error)
+	Chatter
 	// ListModels returns chat models the provider offers, with ZDR set only
 	// when the provider guarantees zero data retention for that model.
 	ListModels(ctx context.Context, apiKey string) ([]store.SyncedModel, error)
@@ -147,14 +152,6 @@ func (r *Registry) Get(id string) Provider { return r.byID[id] }
 // All returns every provider in display order.
 func (r *Registry) All() []Provider { return r.list }
 
-// Name returns a provider's display name, falling back to its ID.
-func (r *Registry) Name(id string) string {
-	if p := r.byID[id]; p != nil {
-		return p.Info().Name
-	}
-	return id
-}
-
 // APIError carries a provider's HTTP error.
 type APIError struct {
 	Status  int
@@ -169,6 +166,8 @@ func (e *APIError) Error() string {
 type OpenAICompat struct {
 	BaseURL string // e.g. https://api.deepinfra.com/v1/openai
 	Client  *http.Client
+	// MaxCompletionTokens sends the limit under OpenAI's newer name for it.
+	MaxCompletionTokens bool
 }
 
 type wireRequest struct {
@@ -179,6 +178,8 @@ type wireRequest struct {
 	Stream        bool           `json:"stream"`
 	StreamOptions map[string]any `json:"stream_options,omitempty"`
 	MaxTokens     int            `json:"max_tokens,omitempty"`
+	// MaxCompletionTokens replaces max_tokens on OpenAI's newer models.
+	MaxCompletionTokens int `json:"max_completion_tokens,omitempty"`
 	// ReasoningEffort is DeepInfra's (and OpenAI's) reasoning_effort.
 	ReasoningEffort string `json:"reasoning_effort,omitempty"`
 }
@@ -208,7 +209,7 @@ type wireChunk struct {
 }
 
 func (c *OpenAICompat) ChatStream(ctx context.Context, apiKey string, req ChatRequest, onDelta func(Delta)) (*Result, error) {
-	body, err := json.Marshal(wireRequest{
+	wire := wireRequest{
 		Model:           req.Model,
 		Messages:        req.Messages,
 		Tools:           req.Tools,
@@ -217,7 +218,11 @@ func (c *OpenAICompat) ChatStream(ctx context.Context, apiKey string, req ChatRe
 		StreamOptions:   map[string]any{"include_usage": true},
 		MaxTokens:       req.MaxTokens,
 		ReasoningEffort: req.ReasoningEffort,
-	})
+	}
+	if c.MaxCompletionTokens {
+		wire.MaxTokens, wire.MaxCompletionTokens = 0, req.MaxTokens
+	}
+	body, err := json.Marshal(wire)
 	if err != nil {
 		return nil, err
 	}
@@ -225,7 +230,9 @@ func (c *OpenAICompat) ChatStream(ctx context.Context, apiKey string, req ChatRe
 	if err != nil {
 		return nil, err
 	}
-	hreq.Header.Set("Authorization", "Bearer "+apiKey)
+	if apiKey != "" {
+		hreq.Header.Set("Authorization", "Bearer "+apiKey)
+	}
 	hreq.Header.Set("Content-Type", "application/json")
 	hreq.Header.Set("Accept", "text/event-stream")
 	resp, err := c.client().Do(hreq)
@@ -353,4 +360,4 @@ func readAPIError(resp *http.Response) error {
 // ReadAPIError is exported for providers that make other HTTP calls.
 func ReadAPIError(resp *http.Response) error { return readAPIError(resp) }
 
-var ErrNoKey = errors.New("no API key configured: an admin needs to add one under Admin → Provider")
+var ErrNoKey = errors.New("no API key configured: an admin needs to add one under Admin → Models")

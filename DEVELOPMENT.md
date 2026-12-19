@@ -25,7 +25,8 @@ make docker   # multi-arch image build
   - `store`: SQLite, migrations, backups
   - `auth`: passwords, sessions
   - `chat`: generation, summaries, titles
-  - `provider/deepinfra`: the inference provider
+  - `provider/deepinfra`: the built-in inference provider
+  - `provider/custom`: OpenAI-compatible servers the admin adds
   - `tools/{search,fetch}`: web search and link reading
   - `attach`: uploads
   - `stt`: the client for an OpenAI-compatible speech-to-text server
@@ -151,9 +152,21 @@ How a reply is read:
 - iOS only allows sound that starts during a tap, so the player starts a moment of silence at once and reuses the same audio element for every piece.
 - As with speech to text, only sizes and timings are logged.
 
-## Adding an inference provider
+## Custom providers
 
-DeepInfra is the only provider today, but the code is set up for more (e.g. OpenRouter).
+Admins can add any number of OpenAI-compatible servers under **Admin → Models**. `provider/custom` is the client, and `internal/httpapi/custom_providers.go` the admin API. They differ from built-in providers:
+
+- **They're rows in `custom_providers`**, not part of `provider.Registry`. `chat.Service.Connect` finds either kind by ID. Their optional keys are in `providers`, like any other.
+- **A sync only learns model names** from `GET {base}/models`. Context window, tools, vision, reasoning and prices are the admin's, and a sync never changes them. Models added by name (`manual`) aren't disabled when the server doesn't list them.
+- **ZDR-only doesn't apply** (`Model.Allowed`): by adding a server, the admin vouches for it.
+- **A saved key stays with its server**, as with speech servers: pointing the base URL at another scheme, host or port needs the key again, and redirects aren't followed.
+- **Removing one** deletes its key and models but keeps its row, so past usage still shows its name.
+
+Messages and usage record the provider as well as the model, since two providers can offer a model with the same name.
+
+## Adding a built-in provider
+
+DeepInfra is the only one today. A provider that just speaks the OpenAI API doesn't need this: admins can add it themselves. Build one in when its model list says what each model can do, what it costs and whether it's ZDR.
 
 1. **Write the provider.** It's a package under `internal/provider/` that implements `provider.Provider`:
    - `Info`: its name and key help;

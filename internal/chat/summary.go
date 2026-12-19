@@ -3,7 +3,6 @@ package chat
 import (
 	"context"
 	"errors"
-	"fmt"
 	"strings"
 	"time"
 
@@ -182,19 +181,15 @@ const summaryMaxTokens = 2000
 // switch to a smaller model, the previous one can still read the whole older
 // part, and its cache is warm. The request is shaped like that model's
 // previous one (same system prompt and messages, then summaryRequest).
-func (s *Service) summarizer(p StartParams, sys store.SystemSettings, prevModel string, prevUsedTools bool) summarizeFunc {
+func (s *Service) summarizer(p StartParams, sys store.SystemSettings, prevProvider, prevModel string, prevUsedTools bool) summarizeFunc {
 	return func(ctx context.Context, prior string, part []histMsg) (string, string, error) {
-		ctx, cancel := context.WithTimeout(ctx, 3*time.Minute)
-		defer cancel()
 		model, useTools := p.Model, false
-		if m := s.usableModelNamed(ctx, sys, prevModel); m != nil {
+		if m := s.usableModelNamed(ctx, sys, prevProvider, prevModel); m != nil {
 			model, useTools = m, prevUsedTools && m.SupportsTools
 		}
-		prov := s.Providers.Get(model.Provider)
-		if prov == nil {
-			return "", "", fmt.Errorf("unknown provider %q", model.Provider)
-		}
-		apiKey, err := s.APIKey(ctx, model.Provider)
+		ctx, cancel := context.WithTimeout(ctx, patience(model, 3*time.Minute))
+		defer cancel()
+		prov, apiKey, err := s.Connect(ctx, model.Provider)
 		if err != nil {
 			return "", "", err
 		}
@@ -244,8 +239,8 @@ func (s *Service) summarizer(p StartParams, sys store.SystemSettings, prevModel 
 	}
 }
 
-// usableModelNamed finds an enabled model by provider model name, or nil.
-func (s *Service) usableModelNamed(ctx context.Context, sys store.SystemSettings, name string) *store.Model {
+// usableModelNamed finds an enabled model by its provider and name, or nil.
+func (s *Service) usableModelNamed(ctx context.Context, sys store.SystemSettings, providerID, name string) *store.Model {
 	if name == "" {
 		return nil
 	}
@@ -254,7 +249,7 @@ func (s *Service) usableModelNamed(ctx context.Context, sys store.SystemSettings
 		return nil
 	}
 	for _, m := range all {
-		if m.Name == name && m.Usable(sys.ZDROnly) {
+		if m.Provider == providerID && m.Name == name && m.Usable(sys.ZDROnly) {
 			return m
 		}
 	}

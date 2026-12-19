@@ -351,7 +351,7 @@ func (s *Server) sendMessage(w http.ResponseWriter, r *http.Request) {
 	}
 	userMsg, asst, err := s.Store.CreateTurn(r.Context(), store.NewTurn{
 		ConversationID: c.ID, UserID: u.ID, ParentID: req.ParentID, Content: req.Content,
-		AttachmentIDs: req.AttachmentIDs, ModelName: m.Name, WebSearch: req.WebSearch,
+		AttachmentIDs: req.AttachmentIDs, Provider: m.Provider, ModelName: m.Name, WebSearch: req.WebSearch,
 	})
 	if errors.Is(err, store.ErrNotFound) {
 		writeError(w, http.StatusBadRequest, "the message you replied to no longer exists")
@@ -411,7 +411,7 @@ func (s *Server) regenerate(w http.ResponseWriter, r *http.Request) {
 	if req.WebSearch != nil {
 		web = *req.WebSearch
 	}
-	asst, err := s.Store.CreateRegeneration(r.Context(), c.ID, *old.ParentID, m.Name, web)
+	asst, err := s.Store.CreateRegeneration(r.Context(), c.ID, *old.ParentID, m.Provider, m.Name, web)
 	if err != nil {
 		s.internalError(w, r, err)
 		return

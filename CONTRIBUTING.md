@@ -4,13 +4,13 @@ Thanks for your interest. CugaChat is a small project with a clear purpose, and 
 
 ## What CugaChat is for
 
-- **Private by design.** Chats are only sent to providers that promise zero data retention and no training on prompts, or to models running locally (e.g. Ollama in the future). No telemetry, analytics, CDNs or third-party tracking.
+- **Private by design.** Built-in providers must promise zero data retention and no training on prompts. Beyond those, chats only go to servers the admin adds, such as Ollama at home. No telemetry, analytics, CDNs or third-party tracking.
 - **LAN-only.** It runs on a home network with nothing exposed to the internet. Remote access is left to tools like Tailscale.
 - **Simple.** A clean chat for a household, not a platform with every feature.
 - **Runs unattended.** Changes must keep the image-based install, the nightly updater and the CI security checks working.
 
 Pull requests that work against these goals will be closed, however well they're made. For example:
-- adding a provider or model that keeps or trains on prompts;
+- building in a provider or model that keeps or trains on prompts;
 - adding analytics, telemetry or external scripts or fonts;
 - features that need the server to be reachable from the internet.
 

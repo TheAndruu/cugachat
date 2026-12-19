@@ -20,6 +20,8 @@ export interface UserModel {
   id: number;
   label: string;
   name: string;
+  /** The provider's name, e.g. "DeepInfra". */
+  provider: string;
   zdr: boolean;
   supports_vision: boolean;
   supports_tools: boolean;
@@ -158,6 +160,10 @@ export interface AdminModel {
   discount: number;
   cached_input_cents_per_mtok: number;
   provider_configured: boolean;
+  /** On a server the admin added: ZDR-only doesn't apply, and details are editable. */
+  custom: boolean;
+  /** The admin typed its name. */
+  manual: boolean;
   reasoning: ReasoningMode;
   flag: string;
   synced_at: number;
@@ -196,6 +202,8 @@ export interface SpeechKeyStatus {
 export interface UsageRow {
   user_id: number;
   username: string;
+  provider: string;
+  provider_name: string;
   model_name: string;
   requests: number;
   prompt_tokens: number;
@@ -223,7 +231,11 @@ export interface ProviderStatus {
   name: string;
   key_help: string;
   zdr_note: string;
+  /** An OpenAI-compatible server the admin added. */
+  custom: boolean;
+  base_url?: string;
   configured: boolean;
+  has_key: boolean;
   last4?: string;
   updated_at?: number;
 }

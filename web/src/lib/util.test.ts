@@ -1,5 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import { fileName } from './util';
+import { fileName, priceLabel } from './util';
+
+describe('priceLabel', () => {
+  it('shows both prices, or nothing when there are none', () => {
+    expect(priceLabel({ input_cents_per_mtok: 10, output_cents_per_mtok: 250 })).toBe('$0.1 in · $2.50 out per 1M tokens');
+    expect(priceLabel({ input_cents_per_mtok: 0, output_cents_per_mtok: 0 })).toBe('');
+  });
+});
 
 describe('fileName', () => {
   it('keeps ordinary titles', () => {

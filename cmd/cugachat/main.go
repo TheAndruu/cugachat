@@ -114,15 +114,26 @@ func serve() error {
 		return err
 	}
 	di := deepinfra.New(cfg.DeepInfraBaseURL)
-	// Supported providers, in the order the admin screen lists them. Adding one
-	// (e.g. OpenRouter) means implementing provider.Provider and listing it here.
+	// Built-in providers, in the order the admin screen lists them. Adding one
+	// means implementing provider.Provider and listing it here. Admins can add
+	// OpenAI-compatible servers themselves (see provider/custom).
 	providers := provider.NewRegistry(di)
 	if cfg.SecretKeyCreated {
 		log.Info("created a new secret key for encrypting API keys", "file", cfg.SecretKeyFile)
+		unreadable := func(name string) {
+			log.Warn("a saved API key was encrypted with a different secret key and can't be read; re-enter it in Admin → Models, or restore the old key file",
+				"provider", name, "file", cfg.SecretKeyFile)
+		}
 		for _, p := range providers.All() {
 			if _, err := st.GetProviderKey(ctx, p.Info().ID); err == nil {
-				log.Warn("a saved API key was encrypted with a different secret key and can't be read; re-enter it in Admin → Models, or restore the old key file",
-					"provider", p.Info().Name, "file", cfg.SecretKeyFile)
+				unreadable(p.Info().Name)
+			}
+		}
+		if customs, err := st.ListCustomProviders(ctx); err == nil {
+			for _, c := range customs {
+				if len(c.KeyEnc) > 0 {
+					unreadable(c.Name)
+				}
 			}
 		}
 	}
@@ -209,7 +220,7 @@ func maintenance(ctx context.Context, st *store.Store, srv *httpapi.Server, cfg 
 		} else {
 			log.Info("backup written", "file", name)
 		}
-		if res, err := srv.SyncModels(ctx); errors.Is(err, httpapi.ErrNoProviders) {
+		if res, err := srv.SyncModels(ctx, ""); errors.Is(err, httpapi.ErrNoProviders) {
 			// nothing configured yet
 		} else if err != nil {
 			log.Warn("daily model sync failed", "err", err)

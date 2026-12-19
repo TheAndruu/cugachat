@@ -184,6 +184,7 @@ type userModel struct {
 	ID             int64  `json:"id"`
 	Label          string `json:"label"`
 	Name           string `json:"name"`
+	Provider       string `json:"provider"` // its name, e.g. "DeepInfra"
 	ZDR            bool   `json:"zdr"`
 	SupportsVision bool   `json:"supports_vision"`
 	SupportsTools  bool   `json:"supports_tools"`
@@ -206,10 +207,14 @@ func (s *Server) usableModels(r *http.Request) ([]userModel, store.SystemSetting
 	if err != nil {
 		return nil, sys, err
 	}
+	names, err := s.providerNames(r.Context())
+	if err != nil {
+		return nil, sys, err
+	}
 	out := []userModel{}
 	for _, m := range all {
 		if m.Usable(sys.ZDROnly) {
-			out = append(out, userModel{ID: m.ID, Label: m.Label(), Name: m.Name, ZDR: m.ZDR,
+			out = append(out, userModel{ID: m.ID, Label: m.Label(), Name: m.Name, Provider: names[m.Provider], ZDR: m.ZDR,
 				SupportsVision: m.SupportsVision, SupportsTools: m.SupportsTools, ContextLength: m.ContextLength,
 				InputCentsPerMTok: m.InputCentsPerMTok, OutputCentsPerMTok: m.OutputCentsPerMTok,
 				CachedInputCentsPerMTok: m.CachedInputCentsPerMTok, Discount: m.Discount,
