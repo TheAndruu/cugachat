@@ -231,7 +231,8 @@
     {/if}
 
     {#if !streaming}
-      <div class="mt-1 flex items-center gap-0.5 text-muted">
+      <!-- relative: keeps the sr-only text below from stretching the app's scroll height. -->
+      <div class="relative mt-1 flex items-center gap-0.5 text-muted">
         <!-- Kept away from Read aloud, so it isn't tapped by accident. -->
         <button
           class="icon-btn relative size-8 {armed ? 'text-accent!' : ''}"
