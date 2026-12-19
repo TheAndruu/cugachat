@@ -2,12 +2,17 @@
   import { onMount } from 'svelte';
   import Icon from './Icon.svelte';
   import Markdown from './Markdown.svelte';
-  import { fileName, saveText } from '../lib/util';
+  import { isInstalledApp } from '../lib/recorder';
+  import { fileName, isIOS, saveText } from '../lib/util';
 
   // One reply on a plain white page, to print or save. While it is open, only
   // the page prints (see "printing a reply" in app.css), so the browser's own
   // Print command works too.
   let { text, title, onClose }: { text: string; title: string; onClose: () => void } = $props();
+  // window.print() does nothing in the iOS home-screen app, with no error. It
+  // works in browsers on iOS and in the installed app on a Mac. Seen on an
+  // iPhone, 2026-12-19.
+  const canPrint = !(isIOS() && isInstalledApp());
   let closeBtn: HTMLButtonElement | undefined = $state();
 
   // Render at the end of <body>, outside #app, which is hidden when printing.
@@ -42,7 +47,9 @@
       <button class="btn-outline" onclick={() => saveText(text, fileName(title) + '.md', 'text/markdown')}>
         <Icon name="download" size={16} /> Markdown
       </button>
-      <button class="btn-primary" onclick={() => window.print()}><Icon name="printer" size={16} /> Print / PDF</button>
+      {#if canPrint}
+        <button class="btn-primary" onclick={() => window.print()}><Icon name="printer" size={16} /> Print / PDF</button>
+      {/if}
     </div>
   </div>
   <div class="print-scroll safe-bottom min-h-0 flex-1 overflow-y-auto sm:p-6">
