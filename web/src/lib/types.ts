@@ -141,6 +141,20 @@ export interface SearchHit {
 
 // --- admin ---
 
+/** What a custom provider's model can do; the server may say, or the admin. */
+export interface ModelDetails {
+  context_length: number;
+  supports_tools: boolean;
+  supports_vision: boolean;
+  reasoning: ReasoningMode;
+  input_cents_per_mtok: number;
+  output_cents_per_mtok: number;
+  cached_input_cents_per_mtok: number;
+}
+export type ModelDetail = keyof ModelDetails;
+/** Changes to a model; `reset` returns details to what the server said. */
+export type ModelPatch = Partial<ModelDetails> & { enabled?: boolean; display_name?: string; reset?: ModelDetail[] };
+
 export interface AdminModel {
   id: number;
   provider: string;
@@ -164,6 +178,10 @@ export interface AdminModel {
   custom: boolean;
   /** The admin typed its name. */
   manual: boolean;
+  /** What a custom provider's server said about it. */
+  detected: Partial<ModelDetails> & { max_context_length?: number };
+  /** Details the admin set instead. */
+  edited: ModelDetail[];
   reasoning: ReasoningMode;
   flag: string;
   synced_at: number;
@@ -233,6 +251,8 @@ export interface ProviderStatus {
   zdr_note: string;
   /** An OpenAI-compatible server the admin added. */
   custom: boolean;
+  /** Which kind of server; see providerKinds.ts. */
+  kind?: string;
   base_url?: string;
   configured: boolean;
   has_key: boolean;

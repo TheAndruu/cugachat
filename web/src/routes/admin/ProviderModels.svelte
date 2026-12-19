@@ -2,7 +2,7 @@
   import type { Snippet } from 'svelte';
   import Icon from '../../components/Icon.svelte';
   import Toggle from '../../components/Toggle.svelte';
-  import type { AdminModel, ProviderStatus, ReasoningMode } from '../../lib/types';
+  import type { AdminModel, ModelPatch, ProviderStatus, ReasoningMode } from '../../lib/types';
   import { contextLabel as ctx, pricePerM as price } from '../../lib/util';
   import ModelDetails from './ModelDetails.svelte';
 
@@ -27,7 +27,7 @@
     open?: boolean;
     expanded?: number | null; // the model whose details are showing
     onsync: () => void;
-    onpatch: (m: AdminModel, body: Partial<AdminModel>) => Promise<void>;
+    onpatch: (m: AdminModel, body: ModelPatch) => Promise<void>;
     onremove: (m: AdminModel) => void;
     footer?: Snippet;
   } = $props();

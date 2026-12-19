@@ -99,7 +99,7 @@ func (s *Service) ConnectCustom(c *store.CustomProvider) (*custom.Server, string
 		}
 		key = string(b)
 	}
-	return &custom.Server{Name: c.Name, BaseURL: c.BaseURL}, key, nil
+	return &custom.Server{Kind: c.Kind, Name: c.Name, BaseURL: c.BaseURL}, key, nil
 }
 
 // patience is how long to wait for a title or summary. The admin's own server
@@ -166,6 +166,7 @@ func (s *Service) run(ctx context.Context, g *Generation, p StartParams) {
 	switch {
 	case err == nil:
 		finish("done", "")
+		go s.learnContext(p.Model) // the chat is free for the next message meanwhile
 	case ctx.Err() != nil && s.Hub.ShuttingDown():
 		finish("interrupted", "The server restarted while this reply was being written.")
 	case errors.Is(ctx.Err(), context.Canceled):
@@ -175,6 +176,31 @@ func (s *Service) run(ctx context.Context, g *Generation, p StartParams) {
 	default:
 		s.Log.Warn("generation failed", "conversation", p.Conv.ID, "model", p.Model.Name, "err", err, "cause", errors.Unwrap(err))
 		finish("error", err.Error())
+	}
+}
+
+// learnContext asks a custom provider which context it's running a model with.
+// Ollama and LM Studio only say while it's loaded, as it is after a reply.
+func (s *Service) learnContext(m *store.Model) {
+	if !m.Custom {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	prov, key, err := s.Connect(ctx, m.Provider)
+	if err != nil {
+		return
+	}
+	srv, ok := prov.(*custom.Server)
+	if !ok {
+		return
+	}
+	n := srv.LoadedContext(ctx, key, m.Name)
+	if n <= 0 || (m.Detected.ContextLength != nil && *m.Detected.ContextLength == n) {
+		return
+	}
+	if err := s.Store.SetDetectedContext(ctx, m.ID, n); err != nil {
+		s.Log.Warn("save detected context", "model", m.Name, "err", err)
 	}
 }
 

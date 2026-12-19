@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"time"
 
@@ -21,6 +22,7 @@ func customStatus(p *store.CustomProvider) providerStatus {
 	return providerStatus{
 		Info:       provider.Info{ID: p.ID, Name: p.Name},
 		Custom:     true,
+		Kind:       p.Kind,
 		BaseURL:    p.BaseURL,
 		Configured: true, // a key is optional
 		HasKey:     len(p.KeyEnc) > 0,
@@ -30,7 +32,9 @@ func customStatus(p *store.CustomProvider) providerStatus {
 }
 
 // cleanBaseURL checks a base URL and drops a trailing slash or endpoint path.
-func cleanBaseURL(raw string) (string, error) {
+// The kinds of server we know all have their API under /v1, so a bare address
+// is enough for those.
+func cleanBaseURL(kind, raw string) (string, error) {
 	raw = strings.TrimRight(strings.TrimSpace(raw), "/")
 	raw = strings.TrimSuffix(raw, "/chat/completions")
 	u, err := url.Parse(raw)
@@ -39,6 +43,9 @@ func cleanBaseURL(raw string) (string, error) {
 	}
 	if u.User != nil || u.RawQuery != "" || u.Fragment != "" {
 		return "", errors.New("the base URL can't contain a password, ? or #; put the key in the API key field")
+	}
+	if kind != custom.OpenAI && u.Path == "" {
+		raw += "/v1"
 	}
 	return raw, nil
 }
@@ -55,19 +62,34 @@ func cleanCustomKey(raw string) (string, error) {
 // customProviderForm is what the admin fills in. When editing, an empty
 // api_key keeps the saved one.
 type customProviderForm struct {
-	ID        string `json:"id"` // only for a test of a saved provider
+	ID        string `json:"id"`   // only for a test of a saved provider
+	Kind      string `json:"kind"` // fixed once it's added; empty means "openai"
 	Name      string `json:"name"`
 	BaseURL   string `json:"base_url"`
 	APIKey    string `json:"api_key"`
 	RemoveKey bool   `json:"remove_key"`
 }
 
-// check validates the form and seals a new key. old is nil for a new provider.
+// knownKind fills in the default kind and reports whether it's one we know.
+func (f *customProviderForm) knownKind() bool {
+	if f.Kind == "" {
+		f.Kind = custom.OpenAI
+	}
+	return slices.Contains(custom.Kinds, f.Kind)
+}
+
+// checkCustomForm validates the form and seals a new key. old is nil for a new provider.
 func (s *Server) checkCustomForm(w http.ResponseWriter, r *http.Request, f *customProviderForm, old *store.CustomProvider) (store.ProviderKeyChange, bool) {
 	var change store.ProviderKeyChange
 	bad := func(msg string) (store.ProviderKeyChange, bool) {
 		writeError(w, http.StatusBadRequest, msg)
 		return change, false
+	}
+	if old != nil {
+		f.Kind = old.Kind
+	}
+	if !f.knownKind() {
+		return bad("unknown kind of provider")
 	}
 	f.Name = strings.TrimSpace(f.Name)
 	if f.Name == "" || len([]rune(f.Name)) > 40 {
@@ -79,7 +101,7 @@ func (s *Server) checkCustomForm(w http.ResponseWriter, r *http.Request, f *cust
 		}
 	}
 	var err error
-	if f.BaseURL, err = cleanBaseURL(f.BaseURL); err != nil {
+	if f.BaseURL, err = cleanBaseURL(f.Kind, f.BaseURL); err != nil {
 		return bad(err.Error())
 	}
 	key, err := cleanCustomKey(f.APIKey)
@@ -129,7 +151,7 @@ func (s *Server) adminCreateProvider(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	id, err := s.Store.CreateCustomProvider(r.Context(), f.Name, f.BaseURL, key)
+	id, err := s.Store.CreateCustomProvider(r.Context(), f.Kind, f.Name, f.BaseURL, key)
 	s.customProviderSaved(w, r, http.StatusCreated, id, err)
 }
 
@@ -166,6 +188,7 @@ func (s *Server) adminTestProvider(w http.ResponseWriter, r *http.Request) {
 			s.storeError(w, r, err)
 			return
 		}
+		f.Kind = p.Kind
 		if f.BaseURL == "" {
 			f.BaseURL = p.BaseURL
 		}
@@ -181,7 +204,12 @@ func (s *Server) adminTestProvider(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	var err error
-	if srv.BaseURL, err = cleanBaseURL(f.BaseURL); err != nil {
+	if !f.knownKind() {
+		writeError(w, http.StatusBadRequest, "unknown kind of provider")
+		return
+	}
+	srv.Kind = f.Kind
+	if srv.BaseURL, err = cleanBaseURL(f.Kind, f.BaseURL); err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
@@ -192,12 +220,14 @@ func (s *Server) adminTestProvider(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	start := time.Now()
-	names, err := srv.ListModels(r.Context(), key)
+	ctx, cancel := context.WithTimeout(r.Context(), listTimeout)
+	defer cancel()
+	models, hasDetails, err := srv.Models(ctx, key)
 	if err != nil && !errors.Is(err, custom.ErrNoList) {
 		writeError(w, http.StatusBadGateway, adminError(err))
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"models": len(names), "has_list": err == nil, "ms": time.Since(start).Milliseconds()})
+	writeJSON(w, http.StatusOK, map[string]any{"models": len(models), "has_list": err == nil, "has_details": hasDetails, "ms": time.Since(start).Milliseconds()})
 }
 
 // adminError is an error with its cause, which chats leave out.
@@ -209,7 +239,11 @@ func adminError(err error) string {
 	return err.Error()
 }
 
-// syncCustom refreshes a custom provider's model names. A server without a
+// listTimeout covers a server's model list and details: Ollama is asked about
+// each model.
+const listTimeout = time.Minute
+
+// syncCustom refreshes a custom provider's models and what's known about them. A server without a
 // model list, or with an empty one, leaves its models as they are.
 func (s *Server) syncCustom(ctx context.Context, p *store.CustomProvider) (store.SyncResult, error) {
 	none := store.SyncResult{AutoDisabled: []string{}}
@@ -217,14 +251,16 @@ func (s *Server) syncCustom(ctx context.Context, p *store.CustomProvider) (store
 	if err != nil {
 		return none, err
 	}
-	names, err := srv.ListModels(ctx, key)
-	if errors.Is(err, custom.ErrNoList) || (err == nil && len(names) == 0) {
+	lctx, cancel := context.WithTimeout(ctx, listTimeout)
+	defer cancel()
+	models, _, err := srv.Models(lctx, key)
+	if errors.Is(err, custom.ErrNoList) || (err == nil && len(models) == 0) {
 		return none, nil
 	}
 	if err != nil {
 		return none, errors.New(adminError(err))
 	}
-	return s.Store.SyncCustomModels(ctx, p.ID, names)
+	return s.Store.SyncCustomModels(ctx, p.ID, models)
 }
 
 // adminAddModel adds a model to a custom provider by name.

@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -369,4 +370,132 @@ func (h *harness) waitTitle(c *http.Client, conv, want string) {
 		}
 	}
 	h.t.Fatalf("title %q, want %q", got, want)
+}
+
+// Details come from the server, unless the admin sets them.
+func TestDetectedDetails(t *testing.T) {
+	h := newHarness(t)
+	admin, _ := h.setupAdmin()
+	var mu sync.Mutex
+	loaded, most, vision := 0, 131072, `,"vision"`
+	mux := http.NewServeMux()
+	on := func(pattern string, f func() string) {
+		mux.HandleFunc(pattern, func(w http.ResponseWriter, r *http.Request) {
+			mu.Lock()
+			defer mu.Unlock()
+			io.WriteString(w, f())
+		})
+	}
+	on("GET /v1/models", func() string { return `{"data":[{"id":"m:1"}]}` })
+	on("POST /api/show", func() string {
+		return fmt.Sprintf(`{"capabilities":["completion","tools"%s],"model_info":{"x.context_length":%d}}`, vision, most)
+	})
+	on("GET /api/ps", func() string {
+		if loaded == 0 {
+			return `{"models":[]}`
+		}
+		return fmt.Sprintf(`{"models":[{"model":"m:1","context_length":%d}]}`, loaded)
+	})
+	on("POST /v1/chat/completions", func() string {
+		loaded = 4096 // the first chat loads the model
+		return "data: {\"choices\":[{\"delta\":{\"content\":\"Hi\"}}]}\n\ndata: [DONE]\n\n"
+	})
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+
+	if code := h.do(admin, "POST", "/api/admin/providers", map[string]string{"kind": "nope", "name": "x", "base_url": srv.URL}, nil); code != 400 {
+		t.Fatalf("unknown kind: %d", code)
+	}
+	var p providerStatus
+	// A known kind's address doesn't need /v1.
+	if code := h.do(admin, "POST", "/api/admin/providers", map[string]string{"kind": "ollama", "name": "Ollama", "base_url": srv.URL + "/"}, &p); code != 201 || p.Kind != "ollama" || p.BaseURL != srv.URL+"/v1" {
+		t.Fatalf("add: %d %+v", code, p)
+	}
+	var tested struct {
+		HasDetails bool `json:"has_details"`
+	}
+	if code := h.do(admin, "POST", "/api/admin/providers/test", map[string]string{"id": p.ID}, &tested); code != 200 || !tested.HasDetails {
+		t.Fatalf("test: %d %+v", code, tested)
+	}
+	// Saving can't change the kind.
+	h.do(admin, "PATCH", "/api/admin/providers/"+p.ID, map[string]string{"kind": "vllm", "name": "Ollama", "base_url": srv.URL}, &p)
+	if p.Kind != "ollama" {
+		t.Fatalf("kind changed: %+v", p)
+	}
+
+	sync := func() *store.Model {
+		t.Helper()
+		if code, res := h.syncOne(admin, p.ID); code != 200 {
+			t.Fatalf("sync: %d %+v", code, res)
+		}
+		return h.model(admin, p.ID, "m:1")
+	}
+	m := sync()
+	if !m.SupportsTools || !m.SupportsVision || m.ContextLength != 0 || m.Detected.MaxContextLength != 131072 || len(m.Edited) != 0 {
+		t.Fatalf("first sync %+v", m)
+	}
+
+	// The admin's choice survives a sync; the rest keeps following the server.
+	h.patchModel(admin, m.ID, map[string]any{"enabled": true, "supports_tools": false})
+	mu.Lock()
+	vision = ""
+	mu.Unlock()
+	if m = sync(); m.SupportsTools || m.SupportsVision || !*m.Detected.SupportsTools || !slices.Equal(m.Edited, []string{"supports_tools"}) {
+		t.Fatalf("after edit %+v", m)
+	}
+	h.patchModel(admin, m.ID, map[string]any{"reset": []string{"supports_tools", "enabled", "bogus"}})
+	if m = h.model(admin, p.ID, "m:1"); !m.SupportsTools || len(m.Edited) != 0 || !m.Enabled {
+		t.Fatalf("after reset %+v", m)
+	}
+
+	// After a reply the model is loaded, so its real context gets known.
+	h.chatWith(admin, m.ID)
+	waitContext := func(want int) {
+		t.Helper()
+		for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+			if m = h.model(admin, p.ID, "m:1"); m.Detected.ContextLength != nil && *m.Detected.ContextLength == want {
+				return
+			}
+			if time.Now().After(deadline) {
+				t.Fatalf("context not learned: %+v", m)
+			}
+		}
+	}
+	waitContext(4096)
+	if m.ContextLength != 4096 {
+		t.Fatalf("context not used: %+v", m)
+	}
+	// Once unloaded, it stays as last known; and the admin can overrule it.
+	mu.Lock()
+	loaded = 0
+	mu.Unlock()
+	if m = sync(); m.ContextLength != 4096 {
+		t.Fatalf("context forgotten: %+v", m)
+	}
+	h.patchModel(admin, m.ID, map[string]any{"context_length": 8000})
+	if m = sync(); m.ContextLength != 8000 || *m.Detected.ContextLength != 4096 {
+		t.Fatalf("admin's context lost: %+v", m)
+	}
+}
+
+// A model whose maximum is below what chats assume is never given more.
+func TestSmallModelContext(t *testing.T) {
+	h := newHarness(t)
+	ctx := context.Background()
+	id, err := h.chat.Store.CreateCustomProvider(ctx, "ollama", "O", "http://x/v1", store.ProviderKeyChange{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	list := []store.DetectedModel{{Name: "small", DetectedDetails: store.DetectedDetails{MaxContextLength: 8192}}, {Name: "big", DetectedDetails: store.DetectedDetails{MaxContextLength: 131072}}}
+	if _, err := h.chat.Store.SyncCustomModels(ctx, id, list); err != nil {
+		t.Fatal(err)
+	}
+	all, _ := h.chat.Store.ListModels(ctx)
+	got := map[string]int{}
+	for _, m := range all {
+		got[m.Name] = m.ContextLength
+	}
+	if got["small"] != 8192 || got["big"] != 0 {
+		t.Fatalf("%v", got)
+	}
 }

@@ -7,7 +7,8 @@
   import ProviderModels from './ProviderModels.svelte';
   import { api } from '../../lib/api';
   import { app } from '../../lib/app.svelte';
-  import type { AdminModel, ProviderStatus, SystemSettings } from '../../lib/types';
+  import { otherKind, providerKinds, type ProviderKind } from '../../lib/providerKinds';
+  import type { AdminModel, ModelPatch, ProviderStatus, SystemSettings } from '../../lib/types';
 
   let providers = $state<ProviderStatus[] | null>(null);
   let models = $state<AdminModel[]>([]);
@@ -33,7 +34,7 @@
   }
   // Only label models with their provider once there's more than one to tell apart.
   const multiProvider = $derived((providers ?? []).filter((p) => p.configured).length > 1);
-  let addingCustom = $state(false);
+  let addingKind = $state<ProviderKind | null>(null); // the kind of server being added
   function providerName(id: string) {
     return providers?.find((p) => p.id === id)?.name ?? id;
   }
@@ -59,7 +60,7 @@
     const isNew = !providers?.some((x) => x.id === p.id);
     if (isNew) providers = [...(providers ?? []), p];
     else setProvider(p);
-    addingCustom = false;
+    addingKind = null;
     app.toast('Saved');
     if (isNew) open[p.id] = true;
     await sync(p.id);
@@ -128,7 +129,7 @@
     }
   }
 
-  async function patchModel(m: AdminModel, body: Partial<AdminModel>) {
+  async function patchModel(m: AdminModel, body: ModelPatch) {
     try {
       const updated = await api.patch<AdminModel>(`/api/admin/models/${m.id}`, body);
       const i = models.findIndex((x) => x.id === m.id);
@@ -173,7 +174,7 @@
   <div class="flex flex-col gap-3">
   <h2 class="font-semibold">Providers</h2>
   {#if providers && shownProviders.length === 0}
-    <p class="text-sm text-muted">Add a provider to start offering models: DeepInfra, or any OpenAI-compatible server such as Ollama or llama.cpp.</p>
+    <p class="text-sm text-muted">Add a provider to start offering models: an online service such as DeepInfra or OpenRouter, or a server at home such as Ollama.</p>
   {/if}
   {#each shownProviders as p (p.id)}
     {#if p.custom}
@@ -193,10 +194,10 @@
       </BuiltinProvider>
     {/if}
   {/each}
-  {#if addingCustom}
+  {#if addingKind}
     <section class="card">
-      <h3 class="mb-2 font-semibold">OpenAI-compatible server</h3>
-      <ProviderForm onsaved={customSaved} oncancel={() => (addingCustom = false)} />
+      <h3 class="mb-2 font-semibold">{addingKind === otherKind ? 'OpenAI-compatible server' : addingKind.name}</h3>
+      <ProviderForm kind={addingKind} onsaved={customSaved} oncancel={() => (addingKind = null)} />
     </section>
   {/if}
   {#if providers}
@@ -204,7 +205,7 @@
       <button
         class="btn-outline"
         onclick={() => (addMenu = !addMenu)}
-        disabled={addingCustom}
+        disabled={!!addingKind}
         aria-expanded={addMenu}
       >
         <span aria-hidden="true">+</span> Add provider
@@ -212,17 +213,19 @@
       {#if addMenu}
         <ul class="absolute z-10 mt-1 min-w-48 rounded-lg border border-line bg-surface p-1 shadow-lg">
           {#each addable as p (p.id)}
-            <li><button class="w-full rounded px-3 py-2 text-left text-sm hover:bg-surface-2" onclick={() => startAdding(p)}>{p.name}</button></li>
+            <li><button class="w-full rounded px-3 py-2 text-left text-sm hover:bg-surface-2" onclick={() => startAdding(p)}>{p.name}<span class="block text-xs text-muted">Online, with zero data retention</span></button></li>
           {/each}
-          <li>
-            <button
-              class="w-full rounded px-3 py-2 text-left text-sm hover:bg-surface-2"
-              onclick={() => ((addingCustom = true), (addMenu = false))}
-            >
-              OpenAI-compatible server
-              <span class="block text-xs text-muted">Ollama, llama.cpp, OpenRouter…</span>
-            </button>
-          </li>
+          {#each providerKinds as k (k.id)}
+            <li>
+              <button
+                class="w-full rounded px-3 py-2 text-left text-sm hover:bg-surface-2"
+                onclick={() => ((addingKind = k), (addMenu = false))}
+              >
+                {k.name}
+                <span class="block text-xs text-muted">{k.summary}</span>
+              </button>
+            </li>
+          {/each}
         </ul>
       {/if}
     </div>

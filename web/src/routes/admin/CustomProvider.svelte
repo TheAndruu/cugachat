@@ -2,6 +2,7 @@
   import type { Snippet } from 'svelte';
   import { api } from '../../lib/api';
   import { app } from '../../lib/app.svelte';
+  import { kindOf, otherKind } from '../../lib/providerKinds';
   import type { AdminModel, ProviderStatus } from '../../lib/types';
   import ProviderForm from './ProviderForm.svelte';
 
@@ -20,6 +21,7 @@
     models: Snippet<[footer: Snippet]>; // the model list, with this card's footer
   } = $props();
 
+  const kind = $derived(kindOf(provider.kind));
   let editing = $state(false);
   let status = $state<'checking' | 'online' | 'offline'>('checking');
   let problem = $state('');
@@ -71,13 +73,16 @@
 
 <section class="card">
   <div class="mb-2 flex items-center justify-between gap-2">
-    <h3 class="min-w-0 truncate font-semibold">{provider.name}</h3>
+    <h3 class="min-w-0 truncate font-semibold">
+      {provider.name}{#if kind !== otherKind && kind.name !== provider.name}<span class="ml-2 text-xs font-normal text-muted">{kind.name}</span>{/if}
+    </h3>
     {#if status === 'online'}<span class="badge bg-accent-soft text-ok">connected</span>
     {:else if status === 'offline'}<span class="badge bg-danger-soft text-danger">not available</span>
     {:else}<span class="badge bg-surface-2 text-muted">checking…</span>{/if}
   </div>
   {#if editing}
     <ProviderForm
+      {kind}
       {provider}
       onsaved={(p) => {
         editing = false;

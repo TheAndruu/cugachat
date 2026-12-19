@@ -220,8 +220,12 @@ type Model struct {
 	// Reasoning says how reasoning can be controlled: ReasoningNone,
 	// ReasoningEffort or ReasoningToggle.
 	Reasoning string `json:"reasoning"`
-	Flag      string `json:"flag"`
-	SyncedAt  int64  `json:"synced_at"`
+	// For custom providers' models: what the server said about the model, and
+	// which details the admin set instead.
+	Detected DetectedDetails `json:"detected"`
+	Edited   []string        `json:"edited"`
+	Flag     string          `json:"flag"`
+	SyncedAt int64           `json:"synced_at"`
 }
 
 const (
@@ -277,16 +281,23 @@ func (m *Model) Allowed(zdrOnly bool) bool {
 const modelCols = `id, provider, name, display_name, description, enabled, zdr, available, deprecated, replaced_by,
 	supports_tools, supports_vision, context_length, input_cents_per_mtok, output_cents_per_mtok, discount, cached_input_cents_per_mtok,
 	manual, EXISTS (SELECT 1 FROM custom_providers c WHERE c.id = models.provider AND c.deleted_at IS NULL),
-	EXISTS (SELECT 1 FROM providers p WHERE p.id = models.provider AND length(p.api_key_enc) > 0), COALESCE(reasoning, ''), flag, synced_at`
+	EXISTS (SELECT 1 FROM providers p WHERE p.id = models.provider AND length(p.api_key_enc) > 0), COALESCE(reasoning, ''), detected, edited, flag, synced_at`
 
 func scanModel(row interface{ Scan(...any) error }) (*Model, error) {
 	var m Model
+	var detected, edited string
 	err := row.Scan(&m.ID, &m.Provider, &m.Name, &m.DisplayName, &m.Description, &m.Enabled, &m.ZDR, &m.Available,
 		&m.Deprecated, &m.ReplacedBy, &m.SupportsTools, &m.SupportsVision, &m.ContextLength, &m.InputCentsPerMTok, &m.OutputCentsPerMTok,
-		&m.Discount, &m.CachedInputCentsPerMTok, &m.Manual, &m.Custom, &m.ProviderConfigured, &m.Reasoning, &m.Flag, &m.SyncedAt)
+		&m.Discount, &m.CachedInputCentsPerMTok, &m.Manual, &m.Custom, &m.ProviderConfigured, &m.Reasoning, &detected, &edited, &m.Flag, &m.SyncedAt)
 	m.ProviderConfigured = m.ProviderConfigured || m.Custom
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
+	}
+	if err == nil {
+		err = json.Unmarshal([]byte(detected), &m.Detected)
+	}
+	if err == nil {
+		err = json.Unmarshal([]byte(edited), &m.Edited)
 	}
 	return &m, err
 }
@@ -417,19 +428,10 @@ func (s *Store) SyncModels(ctx context.Context, provider string, list []SyncedMo
 type ModelPatch struct {
 	Enabled     *bool
 	DisplayName *string
-	// The rest only apply to custom providers' models.
+	// The rest only apply to custom providers' models. Reset names details
+	// (as in their JSON) to return to what the server said.
 	ModelDetails
-}
-
-// ModelDetails are what the admin fills in for a custom provider's model.
-type ModelDetails struct {
-	ContextLength           *int     `json:"context_length"`
-	SupportsTools           *bool    `json:"supports_tools"`
-	SupportsVision          *bool    `json:"supports_vision"`
-	Reasoning               *string  `json:"reasoning"`
-	InputCentsPerMTok       *float64 `json:"input_cents_per_mtok"`
-	OutputCentsPerMTok      *float64 `json:"output_cents_per_mtok"`
-	CachedInputCentsPerMTok *float64 `json:"cached_input_cents_per_mtok"`
+	Reset []string
 }
 
 func (s *Store) UpdateModel(ctx context.Context, id int64, p ModelPatch) error {
@@ -443,33 +445,22 @@ func (s *Store) UpdateModel(ctx context.Context, id int64, p ModelPatch) error {
 	if p.DisplayName != nil {
 		sets, args = append(sets, "display_name = ?"), append(args, *p.DisplayName)
 	}
-	if p.ContextLength != nil {
-		sets, args = append(sets, "context_length = ?"), append(args, *p.ContextLength)
-	}
-	if p.SupportsTools != nil {
-		sets, args = append(sets, "supports_tools = ?"), append(args, boolInt(*p.SupportsTools))
-	}
-	if p.SupportsVision != nil {
-		sets, args = append(sets, "supports_vision = ?"), append(args, boolInt(*p.SupportsVision))
-	}
-	if p.Reasoning != nil {
-		sets, args = append(sets, "reasoning = ?"), append(args, *p.Reasoning)
-	}
-	if p.InputCentsPerMTok != nil {
-		sets, args = append(sets, "input_cents_per_mtok = ?"), append(args, *p.InputCentsPerMTok)
-	}
-	if p.OutputCentsPerMTok != nil {
-		sets, args = append(sets, "output_cents_per_mtok = ?"), append(args, *p.OutputCentsPerMTok)
-	}
-	if p.CachedInputCentsPerMTok != nil {
-		sets, args = append(sets, "cached_input_cents_per_mtok = ?"), append(args, *p.CachedInputCentsPerMTok)
-	}
-	if len(sets) == 0 {
+	details := len(p.Reset) > 0 || p.ModelDetails != (ModelDetails{})
+	if len(sets) == 0 && !details {
 		return nil
 	}
-	args = append(args, id)
-	res, err := s.DB.ExecContext(ctx, `UPDATE models SET `+strings.Join(sets, ", ")+` WHERE id = ?`, args...)
-	return affected(res, err)
+	return s.tx(ctx, func(tx *sql.Tx) error {
+		if len(sets) > 0 {
+			res, err := tx.ExecContext(ctx, `UPDATE models SET `+strings.Join(sets, ", ")+` WHERE id = ?`, append(args, id)...)
+			if err := affected(res, err); err != nil {
+				return err
+			}
+		}
+		if details {
+			return editDetails(ctx, tx, id, p.ModelDetails, p.Reset)
+		}
+		return nil
+	})
 }
 
 // DisableNonZDR disables every enabled non-ZDR model (used when ZDR-only is

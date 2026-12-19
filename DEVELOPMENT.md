@@ -154,13 +154,18 @@ How a reply is read:
 
 ## Custom providers
 
-Admins can add any number of OpenAI-compatible servers under **Admin → Models**. `provider/custom` is the client, and `internal/httpapi/custom_providers.go` the admin API. They differ from built-in providers:
+Admins can add any number of OpenAI-compatible servers under **Admin → Models**. `provider/custom` is the client (`detect.go` gets model details from the kinds of server it knows), and `internal/httpapi/custom_providers.go` the admin API. They differ from built-in providers:
 
 - **They're rows in `custom_providers`**, not part of `provider.Registry`. `chat.Service.Connect` finds either kind by ID. Their optional keys are in `providers`, like any other.
-- **A sync only learns model names** from `GET {base}/models`. Context window, tools, vision, reasoning and prices are the admin's, and a sync never changes them. Models added by name (`manual`) aren't disabled when the server doesn't list them.
+- **Model details may be detected or set by the admin.** What the server said is in `models.detected`; the columns the admin set are listed in `models.edited`, and a sync leaves those alone. Details a server doesn't give stay as last known. Models added by name (`manual`) aren't disabled when the server doesn't list them.
 - **ZDR-only doesn't apply** (`Model.Allowed`): by adding a server, the admin vouches for it.
 - **A saved key stays with its server**, as with speech servers: pointing the base URL at another scheme, host or port needs the key again, and redirects aren't followed.
 - **Removing one** deletes its key and models but keeps its row, so past usage still shows its name.
+
+To support another kind of server, add it to `Kinds` in `detect.go`, with a function that turns its answers into `store.DetectedModel`, and to `web/src/lib/providerKinds.ts`. Two rules:
+
+- **Only report a context window the server really uses**, not the model's maximum (that's `MaxContextLength`). Too high a value loses the start of long chats.
+- **Detection is optional.** If the server doesn't answer as expected, list its models without details. Never make it load a model.
 
 Messages and usage record the provider as well as the model, since two providers can offer a model with the same name.
 

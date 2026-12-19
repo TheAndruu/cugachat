@@ -2,21 +2,22 @@
   import { untrack } from 'svelte';
   import { api } from '../../lib/api';
   import { app } from '../../lib/app.svelte';
+  import { otherKind, type ProviderKind } from '../../lib/providerKinds';
   import type { ProviderStatus } from '../../lib/types';
 
-  // Adds an OpenAI-compatible server, or edits a saved one.
-  let { provider, onsaved, oncancel }: { provider?: ProviderStatus; onsaved: (p: ProviderStatus) => void; oncancel: () => void } = $props();
+  // Adds a server of the given kind, or edits a saved one.
+  let { kind, provider, onsaved, oncancel }: { kind: ProviderKind; provider?: ProviderStatus; onsaved: (p: ProviderStatus) => void; oncancel: () => void } = $props();
 
   const uid = $props.id();
-  let name = $state(untrack(() => provider?.name ?? ''));
-  let baseUrl = $state(untrack(() => provider?.base_url ?? ''));
+  let name = $state(untrack(() => provider?.name ?? (kind === otherKind ? '' : kind.name)));
+  let baseUrl = $state(untrack(() => provider?.base_url ?? kind.url ?? ''));
   let key = $state('');
   let removeKey = $state(false);
   let saving = $state(false);
   let testing = $state(false);
   let result = $state<{ ok: boolean; text: string } | null>(null);
 
-  const body = () => ({ name, base_url: baseUrl, api_key: key.trim(), remove_key: removeKey });
+  const body = () => ({ kind: kind.id, name, base_url: baseUrl, api_key: key.trim(), remove_key: removeKey });
 
   async function save(e: SubmitEvent) {
     e.preventDefault();
@@ -38,11 +39,16 @@
     testing = true;
     result = null;
     try {
-      const r = await api.post<{ models: number; has_list: boolean; ms: number }>('/api/admin/providers/test', {
+      const r = await api.post<{ models: number; has_list: boolean; has_details: boolean; ms: number }>('/api/admin/providers/test', {
         ...body(),
         id: provider?.id ?? '',
       });
-      result = r.has_list
+      result = r.has_list && !r.has_details
+        ? {
+            ok: false,
+            text: `Connected: ${r.models} models listed. But it doesn't answer like ${kind.name}, so you'd have to fill in what its models can do. Check that it's up to date, or add it as another kind of server.`,
+          }
+        : r.has_list
         ? { ok: true, text: `✓ Connected in ${r.ms} ms: ${r.models} ${r.models === 1 ? 'model' : 'models'} listed` }
         : {
             ok: false,
@@ -59,7 +65,7 @@
 <form onsubmit={save} class="flex flex-col gap-3">
   <div>
     <label class="label" for="{uid}-name">Name</label>
-    <input id="{uid}-name" class="input" bind:value={name} placeholder="Ollama" maxlength="40" autocomplete="off" required />
+    <input id="{uid}-name" class="input" bind:value={name} placeholder="My server" maxlength="40" autocomplete="off" required />
     <p class="mt-1 text-xs text-muted">Shown next to its models in the model picker.</p>
   </div>
   <div>
@@ -69,13 +75,16 @@
       class="input font-mono"
       type="url"
       bind:value={baseUrl}
-      placeholder="http://192.168.1.50:11434/v1"
+      placeholder={kind.placeholder}
       autocomplete="off"
       required
     />
     <p class="mt-1 text-xs text-muted">
-      The part before <code>/chat/completions</code>, usually ending in <code>/v1</code>. For a server on the same computer, use that
-      computer's network address: in Docker, <code>localhost</code> is CugaChat itself.
+      {#if kind === otherKind}The part before <code>/chat/completions</code>, usually ending in <code>/v1</code>.{/if}
+      {kind.hint}
+      {#if !kind.url}
+        For a server on the same computer, use that computer's network address: in Docker, <code>localhost</code> is CugaChat itself.
+      {/if}
     </p>
   </div>
   <div>
@@ -86,7 +95,8 @@
       type="password"
       bind:value={key}
       disabled={removeKey}
-      placeholder={provider?.has_key ? `Saved${provider.last4 ? ' (•••• ' + provider.last4 + ')' : ''}. Type to replace it` : 'Optional for local servers'}
+      placeholder={provider?.has_key ? `Saved${provider.last4 ? ' (•••• ' + provider.last4 + ')' : ''}. Type to replace it` : kind.needsKey ? '' : 'Optional for local servers'}
+      required={kind.needsKey && !provider?.has_key}
       autocomplete="off"
     />
     <p class="mt-1 text-xs text-muted">

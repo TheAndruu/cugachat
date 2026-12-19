@@ -192,29 +192,38 @@ The first certificate takes about 15–20 minutes.
 
 The admin sets up providers under **Admin → Models → Add provider**. Everyone on the server can then pick from all the models that are turned on, whichever provider they come from.
 
-- **DeepInfra** only needs an API key. Prices, abilities and zero data retention come from its model list.
-- **OpenAI-compatible server** is for everything else: Ollama, llama.cpp, LM Studio, vLLM, OpenRouter and so on. Add as many as you like.
+Choose what you have, and CugaChat fills in as much as that provider tells it:
 
-For an OpenAI-compatible server, fill in:
+| Provider | Filled in for you |
+|---|---|
+| **DeepInfra** | Everything, including zero data retention |
+| **OpenRouter** | Everything, including prices |
+| **Ollama** | Web search tools, vision, reasoning, and the context window (see below) |
+| **LM Studio** | Web search tools, vision, some reasoning, and the context window (see below) |
+| **llama.cpp** | Context window, web search tools, vision and reasoning |
+| **vLLM** | Context window |
+| **Other OpenAI-compatible server** | Only the models' names |
 
-- **Name:** shown next to its models.
-- **Base URL:** the address before `/chat/completions`, usually ending in `/v1`:
-  - Ollama: `http://192.168.1.50:11434/v1`
-  - llama.cpp: `http://192.168.1.50:8080/v1`
-  - OpenRouter: `https://openrouter.ai/api/v1`
+DeepInfra only needs an API key. For the others, fill in:
+
+- **Name:** shown next to its models. You can add several of the same kind.
+- **Base URL:** the server's address, e.g. `http://192.168.1.50:11434` for Ollama. For "other" servers, it's the part before `/chat/completions`, usually ending in `/v1`.
 - **API key:** if the server needs one. It's stored encrypted.
 
 Press **Test** to check the connection, then **Save**. Its models appear in the same card, ready to turn on. If the server doesn't list its models, use **Add a model by name** under them.
 
-These servers don't say what their models can do, so open each model you turn on and fill in:
+Open a model to see or change its details:
 
-- **Context window:** how much text the server runs the model with. This is often much less than the model's maximum. If it's set too high here, the server may silently forget the start of long chats.
+- **Context window:** how much text the server runs the model with. This is often much less than the model's maximum, and if it's set too high here, the server may silently forget the start of long chats. Ollama and LM Studio only say what they use while a model is loaded, so CugaChat checks after each reply. Until it's known, 32,000 tokens (or the model's maximum, if that's less) is assumed.
 - **Web search tools, vision and reasoning**, if the model has them.
-- **Price**, if you pay for it, so **Admin → Usage** can work out costs.
+- **Price**, so **Admin → Usage** can work out costs. OpenRouter reports the real cost of each reply, so that's used instead.
+
+What you set yourself is never overwritten. **Use that** goes back to what the server says.
 
 Good to know:
 
 - **DeepInfra's "zero data retention only" switch doesn't apply to servers you add.** Adding one means you trust it with your household's chats.
+- **OpenRouter** passes chats on to whichever company runs the model. Choose who may keep or train on them in your OpenRouter privacy settings.
 - **`localhost` won't work.** Inside Docker, that's CugaChat itself. Use the computer's network address, even if it's the same computer.
 - **Ollama** only accepts connections from its own computer by default. Set `OLLAMA_HOST=0.0.0.0` to let CugaChat in, and `OLLAMA_CONTEXT_LENGTH` to choose the context window. It has no password, so this lets anyone on your network use it.
 - **llama.cpp:** start `llama-server` with `--host 0.0.0.0`, the context window (`-c 16384`), and `--jinja` for web search tools. `--api-key` adds a password.

@@ -151,6 +151,7 @@ func (s *Server) adminResetPassword(w http.ResponseWriter, r *http.Request) {
 type providerStatus struct {
 	provider.Info
 	Custom     bool   `json:"custom"`             // a server the admin added
+	Kind       string `json:"kind,omitempty"`     // custom providers only: what kind of server
 	BaseURL    string `json:"base_url,omitempty"` // custom providers only
 	Configured bool   `json:"configured"`         // ready to use
 	HasKey     bool   `json:"has_key"`
@@ -376,6 +377,7 @@ func (s *Server) adminUpdateModel(w http.ResponseWriter, r *http.Request) {
 		Enabled     *bool   `json:"enabled"`
 		DisplayName *string `json:"display_name"`
 		store.ModelDetails
+		Reset []string `json:"reset"` // details to return to what the server said
 	}
 	if !readJSON(w, r, &req) {
 		return
@@ -419,7 +421,7 @@ func (s *Server) adminUpdateModel(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusBadRequest, msg)
 			return
 		}
-		patch.ModelDetails = req.ModelDetails
+		patch.ModelDetails, patch.Reset = req.ModelDetails, req.Reset
 	}
 	if err := s.Store.UpdateModel(r.Context(), id, patch); err != nil {
 		s.storeError(w, r, err)

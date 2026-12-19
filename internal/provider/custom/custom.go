@@ -1,6 +1,6 @@
 // Package custom talks to an OpenAI-compatible server the admin added, such as
 // Ollama, llama.cpp or an online provider (POST {base}/chat/completions, GET
-// {base}/models).
+// {base}/models). detect.go asks the kinds it knows for model details.
 package custom
 
 import (
@@ -20,6 +20,7 @@ import (
 )
 
 type Server struct {
+	Kind    string // see Kinds
 	Name    string
 	BaseURL string // e.g. http://192.168.1.50:11434/v1
 }
@@ -64,13 +65,15 @@ func (s *Server) ChatStream(ctx context.Context, apiKey string, req provider.Cha
 		c.MaxCompletionTokens = true
 		res, err = c.ChatStream(ctx, apiKey, req, onDelta)
 	}
+	// OpenRouter reports what each reply really cost, in dollars.
+	if s.Kind == OpenRouter && res != nil && res.Usage != nil {
+		res.Usage.EstimatedCost = res.Usage.Cost
+	}
 	return res, s.explain(ctx, err)
 }
 
-// ListModels returns the names of the models the server lists.
-func (s *Server) ListModels(ctx context.Context, apiKey string) ([]string, error) {
-	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
-	defer cancel()
+// list returns what's at {base}/models, sorted by ID.
+func (s *Server) list(ctx context.Context, apiKey string) ([]listed, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, strings.TrimRight(s.BaseURL, "/")+"/models", nil)
 	if err != nil {
 		return nil, err
@@ -91,21 +94,14 @@ func (s *Server) ListModels(ctx context.Context, apiKey string) ([]string, error
 		return nil, s.explain(ctx, provider.ReadAPIError(resp))
 	}
 	var out struct {
-		Data []struct {
-			ID string `json:"id"`
-		} `json:"data"`
+		Data []listed `json:"data"`
 	}
 	if err := json.NewDecoder(io.LimitReader(resp.Body, 16<<20)).Decode(&out); err != nil {
 		return nil, errors.New("the server's answer isn't a model list; check the base URL, which usually ends in /v1")
 	}
-	names := []string{}
-	for _, m := range out.Data {
-		if m.ID != "" {
-			names = append(names, m.ID)
-		}
-	}
-	slices.Sort(names)
-	return slices.Compact(names), nil
+	slices.SortFunc(out.Data, func(a, b listed) int { return strings.Compare(a.ID, b.ID) })
+	out.Data = slices.CompactFunc(out.Data, func(a, b listed) bool { return a.ID == b.ID })
+	return slices.DeleteFunc(out.Data, func(m listed) bool { return m.ID == "" }), nil
 }
 
 // explain turns transport errors and redirects into something readable.

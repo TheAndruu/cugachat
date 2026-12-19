@@ -10,6 +10,7 @@ import (
 // CustomProvider is an OpenAI-compatible server the admin added.
 type CustomProvider struct {
 	ID      string
+	Kind    string // what kind of server; see provider/custom
 	Name    string
 	BaseURL string
 	// The API key, sealed by the caller; empty when the server needs none.
@@ -31,12 +32,12 @@ type ProviderKeyChange struct {
 
 // The key comes from the same query as the URL, so a key is never paired with
 // a URL it wasn't saved for.
-const customProviderQuery = `SELECT c.id, c.name, c.base_url, p.api_key_enc, COALESCE(p.api_key_last4, ''), COALESCE(p.updated_at, 0)
+const customProviderQuery = `SELECT c.id, c.kind, c.name, c.base_url, p.api_key_enc, COALESCE(p.api_key_last4, ''), COALESCE(p.updated_at, 0)
 	FROM custom_providers c LEFT JOIN providers p ON p.id = c.id WHERE c.deleted_at IS NULL`
 
 func scanCustomProvider(row interface{ Scan(...any) error }) (*CustomProvider, error) {
 	var p CustomProvider
-	err := row.Scan(&p.ID, &p.Name, &p.BaseURL, &p.KeyEnc, &p.Last4, &p.KeyUpdatedAt)
+	err := row.Scan(&p.ID, &p.Kind, &p.Name, &p.BaseURL, &p.KeyEnc, &p.Last4, &p.KeyUpdatedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
 	}
@@ -83,11 +84,11 @@ func (s *Store) CustomProviderNames(ctx context.Context) (map[string]string, err
 	return out, rows.Err()
 }
 
-func (s *Store) CreateCustomProvider(ctx context.Context, name, baseURL string, key ProviderKeyChange) (string, error) {
+func (s *Store) CreateCustomProvider(ctx context.Context, kind, name, baseURL string, key ProviderKeyChange) (string, error) {
 	id := "custom-" + NewID()
 	err := s.tx(ctx, func(tx *sql.Tx) error {
-		if _, err := tx.ExecContext(ctx, `INSERT INTO custom_providers (id, name, base_url, created_at) VALUES (?, ?, ?, ?)`,
-			id, name, baseURL, now()); err != nil {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO custom_providers (id, kind, name, base_url, created_at) VALUES (?, ?, ?, ?, ?)`,
+			id, kind, name, baseURL, now()); err != nil {
 			return nameTaken(err)
 		}
 		return changeProviderKey(ctx, tx, id, key)
@@ -166,11 +167,10 @@ func customProviderExists(ctx context.Context, tx *sql.Tx, id string) error {
 }
 
 // SyncCustomModels records which models a custom provider's server lists now.
-// The list is only names, so a model's details are the admin's to fill in and
-// a sync never touches them. Enabled models that disappeared are disabled and
+// What it says about them is filled in, except details the admin set. Enabled models that disappeared are disabled and
 // flagged, except ones the admin added by name.
-func (s *Store) SyncCustomModels(ctx context.Context, provider string, names []string) (SyncResult, error) {
-	res := SyncResult{Total: len(names), AutoDisabled: []string{}}
+func (s *Store) SyncCustomModels(ctx context.Context, provider string, list []DetectedModel) (SyncResult, error) {
+	res := SyncResult{Total: len(list), AutoDisabled: []string{}}
 	t := now()
 	err := s.tx(ctx, func(tx *sql.Tx) error {
 		// It may have been removed while its server was being asked.
@@ -185,9 +185,14 @@ func (s *Store) SyncCustomModels(ctx context.Context, provider string, names []s
 		if _, err := tx.ExecContext(ctx, `UPDATE models SET available = manual WHERE provider = ?`, provider); err != nil {
 			return err
 		}
-		for _, name := range names {
-			if _, err := tx.ExecContext(ctx, `INSERT INTO models (provider, name, synced_at) VALUES (?, ?, ?)
-				ON CONFLICT(provider, name) DO UPDATE SET available = 1, synced_at = excluded.synced_at`, provider, name, t); err != nil {
+		for _, m := range list {
+			var id int64
+			if err := tx.QueryRowContext(ctx, `INSERT INTO models (provider, name, description, synced_at) VALUES (?, ?, ?, ?)
+				ON CONFLICT(provider, name) DO UPDATE SET available = 1, description = excluded.description, synced_at = excluded.synced_at
+				RETURNING id`, provider, m.Name, truncateRunes(m.Description, 500), t).Scan(&id); err != nil {
+				return err
+			}
+			if err := mergeDetected(ctx, tx, id, m.DetectedDetails); err != nil {
 				return err
 			}
 		}
@@ -236,4 +241,11 @@ func (s *Store) DeleteModel(ctx context.Context, id int64) error {
 		}
 		return forgetMissingModels(ctx, tx)
 	})
+}
+
+func truncateRunes(s string, n int) string {
+	if r := []rune(s); len(r) > n {
+		return string(r[:n]) + "…"
+	}
+	return s
 }
