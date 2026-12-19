@@ -105,11 +105,16 @@ func setColumns(ctx context.Context, tx *sql.Tx, id int64, cols map[string]any) 
 }
 
 // editDetails saves what the admin set, and returns the reset ones to what
-// the server said.
+// the server said. A context window of 0 means the admin doesn't know it, so
+// that's a reset too.
 func editDetails(ctx context.Context, tx *sql.Tx, id int64, d ModelDetails, reset []string) error {
 	detected, edited, err := loadDetails(ctx, tx, id)
 	if err != nil {
 		return err
+	}
+	if d.ContextLength != nil && *d.ContextLength == 0 {
+		d.ContextLength = nil
+		reset = append(slices.Clone(reset), "context_length")
 	}
 	cols := map[string]any{}
 	said := detected.values()

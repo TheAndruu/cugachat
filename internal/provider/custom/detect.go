@@ -61,8 +61,9 @@ type listed struct {
 	} `json:"pricing"`
 	Parameters []string `json:"supported_parameters"`
 	Reasoning  *struct {
-		Mandatory bool     `json:"mandatory"`
-		Efforts   []string `json:"supported_efforts"`
+		Mandatory bool `json:"mandatory"`
+		// Left out if there's no choice of effort; null means any is accepted.
+		Efforts json.RawMessage `json:"supported_efforts"`
 	} `json:"reasoning"`
 	// vLLM
 	MaxModelLen int `json:"max_model_len"`
@@ -155,7 +156,7 @@ func fromOpenRouter(m listed) (store.DetectedModel, bool) {
 			switch {
 			case !m.Reasoning.Mandatory:
 				mode = store.ReasoningToggle
-			case len(m.Reasoning.Efforts) > 0:
+			case takesEffort(m.Reasoning.Efforts):
 				mode = store.ReasoningEffort
 			}
 		}
@@ -167,6 +168,15 @@ func fromOpenRouter(m listed) (store.DetectedModel, bool) {
 		d.CachedInputCentsPerMTok = centsPerMTok(p.CacheRead)
 	}
 	return d, true
+}
+
+// takesEffort reads OpenRouter's supported_efforts.
+func takesEffort(raw json.RawMessage) bool {
+	if string(raw) == "null" {
+		return true
+	}
+	var efforts []string
+	return json.Unmarshal(raw, &efforts) == nil && len(efforts) > 0
 }
 
 // centsPerMTok converts dollars per token. Negative means "it varies".

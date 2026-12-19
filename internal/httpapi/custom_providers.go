@@ -32,8 +32,8 @@ func customStatus(p *store.CustomProvider) providerStatus {
 }
 
 // cleanBaseURL checks a base URL and drops a trailing slash or endpoint path.
-// The kinds of server we know all have their API under /v1, so a bare address
-// is enough for those.
+// We know where the API is for every kind but the generic one, so a bare
+// address is enough for those.
 func cleanBaseURL(kind, raw string) (string, error) {
 	raw = strings.TrimRight(strings.TrimSpace(raw), "/")
 	raw = strings.TrimSuffix(raw, "/chat/completions")
@@ -44,8 +44,14 @@ func cleanBaseURL(kind, raw string) (string, error) {
 	if u.User != nil || u.RawQuery != "" || u.Fragment != "" {
 		return "", errors.New("the base URL can't contain a password, ? or #; put the key in the API key field")
 	}
-	if kind != custom.OpenAI && u.Path == "" {
-		raw += "/v1"
+	if u.Path == "" {
+		switch kind {
+		case custom.OpenAI:
+		case custom.OpenRouter:
+			raw += "/api/v1"
+		default:
+			raw += "/v1"
+		}
 	}
 	return raw, nil
 }

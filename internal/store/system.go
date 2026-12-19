@@ -371,6 +371,7 @@ func (s *Store) SyncModels(ctx context.Context, provider string, list []SyncedMo
 					supports_vision, supports_tools, context_length, input_cents_per_mtok, output_cents_per_mtok, discount, cached_input_cents_per_mtok, reasoning, synced_at)
 				VALUES (?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 				ON CONFLICT(provider, name) DO UPDATE SET description = excluded.description, zdr = excluded.zdr, available = 1,
+					flag = CASE flag WHEN 'unavailable' THEN '' ELSE flag END,
 					deprecated = excluded.deprecated, replaced_by = excluded.replaced_by, context_length = excluded.context_length,
 					supports_vision = excluded.supports_vision, supports_tools = excluded.supports_tools,
 					input_cents_per_mtok = excluded.input_cents_per_mtok, output_cents_per_mtok = excluded.output_cents_per_mtok,

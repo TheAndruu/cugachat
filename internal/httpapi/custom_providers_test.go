@@ -476,6 +476,16 @@ func TestDetectedDetails(t *testing.T) {
 	if m = sync(); m.ContextLength != 8000 || *m.Detected.ContextLength != 4096 {
 		t.Fatalf("admin's context lost: %+v", m)
 	}
+	// 0 means "I don't know", so it's the server's again.
+	h.patchModel(admin, m.ID, map[string]any{"context_length": 0})
+	if m = sync(); m.ContextLength != 4096 || len(m.Edited) != 0 {
+		t.Fatalf("0 kept as the admin's: %+v", m)
+	}
+	// A price of 0 is a real price.
+	h.patchModel(admin, m.ID, map[string]any{"input_cents_per_mtok": 0})
+	if m = sync(); !slices.Equal(m.Edited, []string{"input_cents_per_mtok"}) {
+		t.Fatalf("free price not kept: %+v", m)
+	}
 }
 
 // A model whose maximum is below what chats assume is never given more.
@@ -497,5 +507,76 @@ func TestSmallModelContext(t *testing.T) {
 	}
 	if got["small"] != 8192 || got["big"] != 0 {
 		t.Fatalf("%v", got)
+	}
+}
+
+func TestCleanBaseURL(t *testing.T) {
+	for _, c := range []struct{ kind, in, want string }{
+		{"openrouter", "https://openrouter.ai", "https://openrouter.ai/api/v1"},
+		{"openrouter", "https://openrouter.ai/api/v1/", "https://openrouter.ai/api/v1"},
+		{"ollama", "http://ollama:11434/", "http://ollama:11434/v1"},
+		{"vllm", "http://x:8000/v1/chat/completions", "http://x:8000/v1"},
+		{"openai", "http://x:8000", "http://x:8000"},
+	} {
+		if got, err := cleanBaseURL(c.kind, c.in); err != nil || got != c.want {
+			t.Errorf("%s %s: %q %v", c.kind, c.in, got, err)
+		}
+	}
+}
+
+// A model that comes back isn't reported as gone any more, but stays off.
+func TestReturningModelFlag(t *testing.T) {
+	h := newHarness(t)
+	ctx := context.Background()
+	st := h.chat.Store
+	id, err := st.CreateCustomProvider(ctx, "openai", "O", "http://x/v1", store.ProviderKeyChange{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	const builtin = "flag-test"
+	syncs := map[string]func(names ...string) error{
+		id: func(names ...string) error {
+			var list []store.DetectedModel
+			for _, n := range names {
+				list = append(list, store.DetectedModel{Name: n})
+			}
+			_, err := st.SyncCustomModels(ctx, id, list)
+			return err
+		},
+		builtin: func(names ...string) error {
+			var list []store.SyncedModel
+			for _, n := range names {
+				list = append(list, store.SyncedModel{Name: n, ZDR: true})
+			}
+			_, err := st.SyncModels(ctx, builtin, list, true)
+			return err
+		},
+	}
+	for provider, sync := range syncs {
+		check := func(step, flag string, enabled bool) {
+			t.Helper()
+			var gotFlag string
+			var gotEnabled bool
+			if err := st.DB.QueryRow(`SELECT flag, enabled FROM models WHERE provider = ? AND name = 'm'`, provider).Scan(&gotFlag, &gotEnabled); err != nil {
+				t.Fatal(err)
+			}
+			if gotFlag != flag || gotEnabled != enabled {
+				t.Errorf("%s, %s: flag %q, enabled %v", provider, step, gotFlag, gotEnabled)
+			}
+		}
+		if err := sync("m", "other"); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := st.DB.Exec(`UPDATE models SET enabled = 1 WHERE provider = ? AND name = 'm'`, provider); err != nil {
+			t.Fatal(err)
+		}
+		if err := sync("other"); err != nil {
+			t.Fatal(err)
+		}
+		check("gone", "unavailable", false)
+		if err := sync("m", "other"); err != nil {
+			t.Fatal(err)
+		}
+		check("back", "", false)
 	}
 }

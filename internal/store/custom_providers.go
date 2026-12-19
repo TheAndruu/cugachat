@@ -167,8 +167,10 @@ func customProviderExists(ctx context.Context, tx *sql.Tx, id string) error {
 }
 
 // SyncCustomModels records which models a custom provider's server lists now.
-// What it says about them is filled in, except details the admin set. Enabled models that disappeared are disabled and
-// flagged, except ones the admin added by name.
+// What it says about them is filled in, except details the admin set. Enabled
+// models that disappeared are disabled and flagged, except ones the admin added
+// by name. The flag goes when they're back, but turning them on is up to the
+// admin.
 func (s *Store) SyncCustomModels(ctx context.Context, provider string, list []DetectedModel) (SyncResult, error) {
 	res := SyncResult{Total: len(list), AutoDisabled: []string{}}
 	t := now()
@@ -188,7 +190,7 @@ func (s *Store) SyncCustomModels(ctx context.Context, provider string, list []De
 		for _, m := range list {
 			var id int64
 			if err := tx.QueryRowContext(ctx, `INSERT INTO models (provider, name, description, synced_at) VALUES (?, ?, ?, ?)
-				ON CONFLICT(provider, name) DO UPDATE SET available = 1, description = excluded.description, synced_at = excluded.synced_at
+				ON CONFLICT(provider, name) DO UPDATE SET available = 1, flag = '', description = excluded.description, synced_at = excluded.synced_at
 				RETURNING id`, provider, m.Name, truncateRunes(m.Description, 500), t).Scan(&id); err != nil {
 				return err
 			}

@@ -61,10 +61,14 @@ func TestOpenRouter(t *testing.T) {
 		{"id":"a/optional","context_length":8192,"architecture":{"input_modalities":["text","image"],"output_modalities":["text"]},
 		 "pricing":{"prompt":"0","completion":"0"},"top_provider":{"context_length":null},"supported_parameters":["reasoning"],"reasoning":{"mandatory":false}},
 		{"id":"a/fixed","context_length":8192,"pricing":{"prompt":"-1","completion":"-1"},"supported_parameters":["reasoning"],"reasoning":{"mandatory":true}},
+		{"id":"a/any","supported_parameters":["reasoning"],"reasoning":{"mandatory":true,"supported_efforts":null}},
+		{"id":"a/none","supported_parameters":["reasoning"],"reasoning":{"mandatory":true,"supported_efforts":[]}},
 		{"id":"a/music","architecture":{"input_modalities":["text"],"output_modalities":["audio"]},"supported_parameters":[]}]}`})
 	check(t, s, true, map[string]string{
 		"a/forced":   `{"context_length":131072,"supports_tools":true,"supports_vision":false,"reasoning":"effort","input_cents_per_mtok":10,"output_cents_per_mtok":40,"cached_input_cents_per_mtok":1}`,
 		"a/optional": `{"context_length":8192,"supports_tools":false,"supports_vision":true,"reasoning":"toggle","input_cents_per_mtok":0,"output_cents_per_mtok":0}`,
+		"a/any":      `{"supports_tools":false,"reasoning":"effort"}`,
+		"a/none":     `{"supports_tools":false,"reasoning":""}`,
 		"a/fixed":    `{"context_length":8192,"supports_tools":false,"reasoning":""}`,
 	})
 }

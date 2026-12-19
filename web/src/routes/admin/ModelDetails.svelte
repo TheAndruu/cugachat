@@ -33,8 +33,10 @@
   }
   function shown(field: NumberField): string {
     const v = model[field];
-    if (!v) return '';
-    return String(field === 'context_length' ? v : Number((v / 100).toPrecision(10)));
+    if (field === 'context_length') return v ? String(v) : '';
+    // A price of 0 is only "not set" if nobody said so.
+    if (!v && !model.edited.includes(field) && model.detected[field] === undefined) return '';
+    return String(Number((v / 100).toPrecision(10)));
   }
 
   const yesNo = (v: unknown) => (v ? 'yes' : 'no');
