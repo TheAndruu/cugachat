@@ -4,6 +4,7 @@
   import { app } from '../../lib/app.svelte';
   import { kindOf, otherKind } from '../../lib/providerKinds';
   import type { AdminModel, ProviderStatus } from '../../lib/types';
+  import OpenRouterPrivacy from './OpenRouterPrivacy.svelte';
   import ProviderForm from './ProviderForm.svelte';
 
   // The card for an OpenAI-compatible server the admin added.
@@ -99,6 +100,7 @@
       <button class="btn-ghost text-danger" onclick={remove}>Remove</button>
     </div>
     {#if problem}<p class="mt-2 text-sm text-danger">{problem}</p>{/if}
+    {#if kind.id === 'openrouter'}<div class="mt-2"><OpenRouterPrivacy /></div>{/if}
   {/if}
   {@render models(addByName)}
 </section>

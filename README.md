@@ -223,8 +223,18 @@ What you set yourself is never overwritten. **Use that** goes back to what the s
 Good to know:
 
 - **DeepInfra's "zero data retention only" switch doesn't apply to servers you add.** Adding one means you trust it with your household's chats.
-- **OpenRouter** passes chats on to whichever company runs the model. Choose who may keep or train on them in your OpenRouter privacy settings.
+- **OpenRouter** passes chats on to whichever company runs the model. For zero data retention, turn on ZDR for every model group in your [OpenRouter privacy settings](https://openrouter.ai/settings/privacy) and set Safety Retention to "ZDR only". Models without a ZDR option are still listed in CugaChat, but won't work in chats.
 - **`localhost` won't work.** Inside Docker, that's CugaChat itself. Use the computer's network address, even if it's the same computer.
+- **If the AI server also runs in Docker Compose on the same computer,** it can join CugaChat's network. Start CugaChat first, then add this to the end of the AI server's own compose file (not CugaChat's, which updates replace) and run `docker compose up -d` there:
+
+  ```yaml
+  networks:
+    default:
+      name: cugachat_default
+      external: true
+  ```
+
+  Then use its service name in the base URL, e.g. `http://ollama:11434`. It doesn't need to publish any ports.
 - **Ollama** only accepts connections from its own computer by default. Set `OLLAMA_HOST=0.0.0.0` to let CugaChat in, and `OLLAMA_CONTEXT_LENGTH` to choose the context window. It has no password, so this lets anyone on your network use it.
 - **llama.cpp:** start `llama-server` with `--host 0.0.0.0`, the context window (`-c 16384`), and `--jinja` for web search tools. `--api-key` adds a password.
 - If a server is turned off, its models stay in the list, and chats that use them say it can't be reached.

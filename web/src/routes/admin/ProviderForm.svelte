@@ -4,6 +4,7 @@
   import { app } from '../../lib/app.svelte';
   import { otherKind, type ProviderKind } from '../../lib/providerKinds';
   import type { ProviderStatus } from '../../lib/types';
+  import OpenRouterPrivacy from './OpenRouterPrivacy.svelte';
 
   // Adds a server of the given kind, or edits a saved one.
   let { kind, provider, onsaved, oncancel }: { kind: ProviderKind; provider?: ProviderStatus; onsaved: (p: ProviderStatus) => void; oncancel: () => void } = $props();
@@ -82,10 +83,14 @@
     <p class="mt-1 text-xs text-muted">
       {#if kind === otherKind}The part before <code>/chat/completions</code>, usually ending in <code>/v1</code>.{/if}
       {kind.hint}
-      {#if !kind.url}
-        For a server on the same computer, use that computer's network address: in Docker, <code>localhost</code> is CugaChat itself.
-      {/if}
+      {#if kind.dockerUrl}Use its computer's network address, not <code>localhost</code>.{/if}
     </p>
+    {#if kind.dockerUrl}
+      <p class="mt-1 text-xs text-muted">
+        <strong>Runs in Docker Compose on the same computer?</strong> Add it to the <code>cugachat_default</code> network and use its service
+        name, e.g. <code>{kind.dockerUrl}</code>.
+      </p>
+    {/if}
   </div>
   <div>
     <label class="label" for="{uid}-key">API key</label>
@@ -109,6 +114,7 @@
       </label>
     {/if}
   </div>
+  {#if kind.id === 'openrouter'}<OpenRouterPrivacy />{/if}
   {#if result}<p class="text-sm {result.ok ? 'text-ok' : 'text-danger'}" role="status">{result.text}</p>{/if}
   <div class="flex flex-wrap items-center gap-2">
     <button class="btn-primary" disabled={saving}>{saving ? 'Saving…' : 'Save'}</button>
