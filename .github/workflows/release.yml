@@ -1,5 +1,6 @@
 # Builds the app, SearXNG and Caddy images for amd64 + arm64, tests and scans them,
 # and moves :stable only when everything passes. Servers pull only :stable.
+# Each one also gets a version (like 2026.12.18-99a08d1) and a GitHub Release.
 #
 # The nightly run exists for Dependabot: ci.yml merges its PRs with
 # GITHUB_TOKEN, and those merges don't trigger push workflows, so each night this releases
@@ -29,7 +30,13 @@ jobs:
       packages: read
     outputs:
       needed: ${{ steps.c.outputs.needed }}
+      version: ${{ steps.version.outputs.version }}
     steps:
+      - id: version
+        name: Pick the version (once, so images and release agree)
+        run: |
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then v="${GITHUB_REF_NAME}"; else v="$(date -u +%Y.%m.%d)-${GITHUB_SHA::7}"; fi
+          echo "version=$v" >> "$GITHUB_OUTPUT"
       - uses: docker/login-action@v4
         with:
           registry: ghcr.io
@@ -61,7 +68,7 @@ jobs:
     uses: ./.github/workflows/ci.yml
 
   build:
-    needs: test
+    needs: [check, test]
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -81,10 +88,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - id: vars
-        run: |
-          echo "image=ghcr.io/${GITHUB_REPOSITORY,,}${{ matrix.suffix }}" >> "$GITHUB_OUTPUT"
-          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then v="${GITHUB_REF_NAME}"; else v="$(date -u +%Y.%m.%d)-${GITHUB_SHA::7}"; fi
-          echo "version=$v" >> "$GITHUB_OUTPUT"
+        run: echo "image=ghcr.io/${GITHUB_REPOSITORY,,}${{ matrix.suffix }}" >> "$GITHUB_OUTPUT"
       - uses: docker/setup-buildx-action@v4
       - uses: docker/login-action@v4
         with:
@@ -98,6 +102,7 @@ jobs:
           tags: |
             type=sha,format=short
             type=raw,value=edge,enable={{is_default_branch}}
+            type=raw,value=${{ needs.check.outputs.version }},enable=${{ !startsWith(github.ref, 'refs/tags/v') }}
             type=semver,pattern={{version}}
       - id: push
         uses: docker/build-push-action@v7
@@ -105,7 +110,7 @@ jobs:
           context: ${{ matrix.context }}
           platforms: linux/amd64,linux/arm64
           push: true
-          build-args: VERSION=${{ steps.vars.outputs.version }}
+          build-args: VERSION=${{ needs.check.outputs.version }}
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
           provenance: true
@@ -188,27 +193,41 @@ jobs:
             docker buildx imagetools create -t "$img:stable" "$img:sha-${GITHUB_SHA::7}"
           done
 
-  # The deploy files are also inside the app image (/deploy), which is how
-  # servers install and update. This attaches them to a "stable" GitHub
-  # Release too, for anyone who'd rather download them directly:
+  # Publishes a GitHub Release for the version just promoted: a changelog of the
+  # commits since the last release, plus the deploy files. Servers don't use it
+  # (the files are also inside the app image, in /deploy); it's for people, and
+  # for anyone who'd rather download the files directly:
   # https://github.com/<owner>/<repo>/releases/latest/download/compose.yml
-  files:
-    needs: promote
+  publish:
+    needs: [check, promote]
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
       - uses: actions/checkout@v7
-      - name: Attach the deploy files to the "stable" release
+        with:
+          fetch-depth: 0 # the changelog needs history and tags
+      - name: Publish the GitHub release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VERSION: ${{ needs.check.outputs.version }}
         run: |
           cp deploy/.env.example env.example
-          git tag -f stable && git push -f origin refs/tags/stable
-          notes="Deploy files for the images now tagged :stable (commit ${GITHUB_SHA::7}). See the README's Install section."
-          if gh release view stable >/dev/null 2>&1; then
-            gh release edit stable --title stable --notes "$notes" --latest
+          files=(deploy/compose.yml deploy/update.sh env.example)
+          if gh release view "$VERSION" >/dev/null 2>&1; then
+            # A rerun, or a v* release written by hand: keep its notes.
+            gh release upload "$VERSION" "${files[@]}" --clobber
+            gh release edit "$VERSION" --latest
           else
-            gh release create stable --title stable --notes "$notes" --latest
+            .github/release-notes.sh stable HEAD "$VERSION" > notes.md
+            if ! git rev-parse -q --verify "refs/tags/$VERSION" >/dev/null; then
+              git tag "$VERSION" && git push origin "refs/tags/$VERSION"
+            fi
+            gh release create "$VERSION" "${files[@]}" --verify-tag --title "$VERSION" --notes-file notes.md --latest
           fi
-          gh release upload stable deploy/compose.yml deploy/update.sh env.example --clobber
+          # The "stable" git tag marks the last released commit, where the next
+          # changelog starts. Move it last, so a failed run can be rerun.
+          git tag -f stable && git push -f origin refs/tags/stable
+          # Versioned releases replaced a single rolling "stable" release.
+          # Remove that one if it's still there; its git tag stays.
+          if gh release view stable >/dev/null 2>&1; then gh release delete stable --yes; fi
