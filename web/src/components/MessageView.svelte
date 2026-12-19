@@ -54,6 +54,23 @@
       setTimeout(() => (copied = false), 1500);
     }
   }
+  // Regenerate takes two taps, so one by accident does nothing. The first arms
+  // it for 2 seconds.
+  let armed = $state(false);
+  let armTimer: ReturnType<typeof setTimeout> | undefined;
+  function disarm() {
+    clearTimeout(armTimer);
+    armed = false;
+  }
+  function tapRegenerate() {
+    if (!armed) {
+      armed = true;
+      armTimer = setTimeout(disarm, 2000);
+    } else {
+      disarm();
+      onRegenerate();
+    }
+  }
   const reading = $derived(speaker.activeId === message.id);
   // Some replies have nothing to say, e.g. only an image or emoji. Not worked
   // out while streaming, when the text changes constantly.
@@ -64,6 +81,7 @@
   }
   // Leaving the chat, or switching to another version of the reply.
   onDestroy(() => {
+    clearTimeout(armTimer);
     if (reading) speaker.stop();
   });
   function host(u: string) {
@@ -215,7 +233,20 @@
     {#if !streaming}
       <div class="mt-1 flex items-center gap-0.5 text-muted">
         <!-- Kept away from Read aloud, so it isn't tapped by accident. -->
-        <button class="icon-btn size-8" onclick={onRegenerate} disabled={busy} aria-label="Regenerate reply"><Icon name="refresh" size={20} /></button>
+        <button
+          class="icon-btn relative size-8 {armed ? 'text-accent!' : ''}"
+          onclick={tapRegenerate}
+          disabled={busy}
+          aria-label={armed ? 'Tap again to regenerate' : 'Regenerate reply'}
+          title={armed ? 'Tap again to regenerate' : 'Regenerate reply'}
+        >
+          <Icon name="refresh" size={20} />
+          <!-- Taps left -->
+          <span class="absolute right-0 bottom-0 flex size-3.5 items-center justify-center rounded-full bg-bg text-[10px] leading-none font-semibold" aria-hidden="true">
+            {armed ? 1 : 2}
+          </span>
+        </button>
+        <span class="sr-only" role="status">{armed ? 'Tap again to regenerate' : ''}</span>
         {@render switcher()}
         <button class="icon-btn size-8" onclick={copy} aria-label="Copy reply"><Icon name={copied ? 'check' : 'copy'} size={20} /></button>
         {#if reading || canRead}
