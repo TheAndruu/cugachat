@@ -76,7 +76,9 @@ The deployment's own settings, such as the HTTPS profile, DNS provider and ports
   2. smoke-tests SearXNG and Caddy;
   3. scans all three with Trivy, failing on fixable HIGH or CRITICAL issues;
   4. moves `:stable`;
-  5. attaches the deploy files to the rolling `stable` GitHub Release.
+  5. publishes a GitHub Release with a changelog (the commit subjects since the last release, from `.github/release-notes.sh`) and the deploy files.
+
+  Versions are automatic: the UTC date plus the commit, like `2026.12.18-99a08d1`. The app, the image tags and the GitHub Release all use the same one. The `stable` git tag marks the last released commit, where the next changelog starts. Pushing a `v*` tag releases that commit under the tag's name instead, and moves `:stable` to it, so don't tag an old commit.
 - **`scan.yml`** re-scans the `:stable` images every Monday.
 
 ### How installing works
