@@ -204,7 +204,7 @@ For an OpenAI-compatible server, fill in:
   - OpenRouter: `https://openrouter.ai/api/v1`
 - **API key:** if the server needs one. It's stored encrypted.
 
-Press **Test** to check the connection, then **Save**. Its models appear below, ready to turn on. If the server doesn't list its models, use **Add a model by name**.
+Press **Test** to check the connection, then **Save**. Its models appear in the same card, ready to turn on. If the server doesn't list its models, use **Add a model by name** under them.
 
 These servers don't say what their models can do, so open each model you turn on and fill in:
 
@@ -214,7 +214,7 @@ These servers don't say what their models can do, so open each model you turn on
 
 Good to know:
 
-- **The "zero data retention only" switch doesn't apply to servers you add.** Adding one means you trust it with your household's chats.
+- **DeepInfra's "zero data retention only" switch doesn't apply to servers you add.** Adding one means you trust it with your household's chats.
 - **`localhost` won't work.** Inside Docker, that's CugaChat itself. Use the computer's network address, even if it's the same computer.
 - **Ollama** only accepts connections from its own computer by default. Set `OLLAMA_HOST=0.0.0.0` to let CugaChat in, and `OLLAMA_CONTEXT_LENGTH` to choose the context window. It has no password, so this lets anyone on your network use it.
 - **llama.cpp:** start `llama-server` with `--host 0.0.0.0`, the context window (`-c 16384`), and `--jinja` for web search tools. `--api-key` adds a password.

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import type { Snippet } from 'svelte';
   import { api } from '../../lib/api';
   import { app } from '../../lib/app.svelte';
   import type { AdminModel, ProviderStatus } from '../../lib/types';
@@ -10,11 +11,13 @@
     onsaved,
     onremoved,
     onmodeladded,
+    models,
   }: {
     provider: ProviderStatus;
     onsaved: (p: ProviderStatus) => void;
     onremoved: () => void;
     onmodeladded: (m: AdminModel) => void;
+    models: Snippet<[footer: Snippet]>; // the model list, with this card's footer
   } = $props();
 
   let editing = $state(false);
@@ -22,7 +25,7 @@
   let problem = $state('');
   let modelName = $state('');
 
-  // Looks again whenever the provider is saved.
+  // Looks again whenever the provider is saved or synced.
   $effect(() => {
     const id = provider.id;
     let stale = false;
@@ -55,6 +58,17 @@
   }
 </script>
 
+{#snippet addByName()}
+  <details class="text-sm">
+    <summary class="cursor-pointer text-muted">Add a model by name</summary>
+    <form onsubmit={addModel} class="mt-2 flex gap-2">
+      <input class="input font-mono" aria-label="Model name" placeholder="llama3.2:3b" bind:value={modelName} autocomplete="off" required />
+      <button class="btn-outline shrink-0">Add</button>
+    </form>
+    <p class="mt-1 text-xs text-muted">Only needed if the server doesn't list its models.</p>
+  </details>
+{/snippet}
+
 <section class="card">
   <div class="mb-2 flex items-center justify-between gap-2">
     <h3 class="min-w-0 truncate font-semibold">{provider.name}</h3>
@@ -80,13 +94,6 @@
       <button class="btn-ghost text-danger" onclick={remove}>Remove</button>
     </div>
     {#if problem}<p class="mt-2 text-sm text-danger">{problem}</p>{/if}
-    <details class="mt-2 text-sm">
-      <summary class="cursor-pointer text-muted">Add a model by name</summary>
-      <form onsubmit={addModel} class="mt-2 flex gap-2">
-        <input class="input font-mono" aria-label="Model name" placeholder="llama3.2:3b" bind:value={modelName} autocomplete="off" required />
-        <button class="btn-outline shrink-0">Add</button>
-      </form>
-      <p class="mt-1 text-xs text-muted">Only needed if the server doesn't list its models.</p>
-    </details>
   {/if}
+  {@render models(addByName)}
 </section>

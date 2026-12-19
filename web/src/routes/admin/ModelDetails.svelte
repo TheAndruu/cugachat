@@ -49,11 +49,11 @@
   </div>
   <div class="flex items-center justify-between gap-4 text-sm">
     <span>Web search tools<span class="block text-xs text-muted">The model can call tools. Without this, CugaChat searches once for it.</span></span>
-    <Toggle checked={model.supports_tools} label="Web search tools" onchange={(v) => onpatch({ supports_tools: v })} />
+    <Toggle bind:checked={() => model.supports_tools, (v) => onpatch({ supports_tools: v })} label="Web search tools" />
   </div>
   <div class="flex items-center justify-between gap-4 text-sm">
     <span>Vision<span class="block text-xs text-muted">The model can see attached images.</span></span>
-    <Toggle checked={model.supports_vision} label="Vision" onchange={(v) => onpatch({ supports_vision: v })} />
+    <Toggle bind:checked={() => model.supports_vision, (v) => onpatch({ supports_vision: v })} label="Vision" />
   </div>
   <div>
     <label class="label text-xs" for="{uid}-reason">Reasoning choices in chats</label>
