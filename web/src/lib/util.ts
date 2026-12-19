@@ -108,3 +108,36 @@ export function pricePerM(cents: number) {
 export function contextLabel(n: number) {
   return n >= 1000 ? Math.round(n / 1000) + "k" : String(n || "—");
 }
+
+/** A chat title as a file name, without the extension. */
+export function fileName(title: string): string {
+  const clean = title
+    .replace(/[\x00-\x1f\x7f<>:"/\\|?*]+/g, " ")
+    .replace(/\s+/g, " ")
+    .replace(/^[ .]+/, "");
+  return [...clean].slice(0, 80).join("").replace(/[ .]+$/, "") || "Reply";
+}
+
+/**
+ * Save text as a file. Phones and tablets get the share sheet where it takes
+ * files ("Save to Files", AirDrop, Messages…); everything else downloads.
+ */
+export async function saveText(text: string, name: string, type: string) {
+  const file = new File([text], name, { type });
+  if (isTouch() && navigator.canShare?.({ files: [file] })) {
+    try {
+      await navigator.share({ files: [file] });
+      return;
+    } catch (e) {
+      if ((e as Error).name === "AbortError") return; // closed the share sheet
+    }
+  }
+  const url = URL.createObjectURL(file);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = name;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 60_000);
+}

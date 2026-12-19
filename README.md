@@ -16,6 +16,7 @@ It's like ChatGPT or Chatbox, but:
 - **Attach photos, PDFs and text files.** Paste or drag them into the message box.
 - **Talk instead of type.** A microphone button turns speech into text you can edit before sending. It works with any OpenAI-compatible speech-to-text server, including one running on your own computer, so your voice never has to leave the house (see [Speech to text](#speech-to-text)).
 - **Listen to replies.** A speaker button under each reply reads it aloud, through any OpenAI-compatible text-to-speech server (see [Text to speech](#text-to-speech)).
+- **Print or save a reply.** A printer button under each reply opens it as a clean page, to print, save as a PDF or download as Markdown.
 - **Organize:** folders, pinned chats, search across all your chats, and a trash that keeps deleted chats for 30 days.
 - **Edit and retry:** edit a message or regenerate a reply, and flip between versions.
 - **Long chats just work:** when a chat gets too long for a model, older messages are summarized automatically.

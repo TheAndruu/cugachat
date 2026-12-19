@@ -2,6 +2,7 @@
   import { onDestroy } from 'svelte';
   import Icon from './Icon.svelte';
   import Markdown from './Markdown.svelte';
+  import PrintView from './PrintView.svelte';
   import type { Message } from '../lib/types';
   import { app } from '../lib/app.svelte';
   import { speaker } from '../lib/speaker.svelte';
@@ -11,6 +12,7 @@
 
   let {
     message,
+    chatTitle,
     siblingIndex,
     siblingCount,
     busy,
@@ -19,6 +21,7 @@
     onRegenerate,
   }: {
     message: Message;
+    chatTitle: string;
     siblingIndex: number;
     siblingCount: number;
     busy: boolean;
@@ -31,6 +34,7 @@
   let draft = $state('');
   let copied = $state(false);
   let showReasoning = $state(false);
+  let printing = $state(false);
   const modelLabel = (name: string) => app.models.find((m) => m.name === name)?.label ?? name.split('/').pop();
 
   const streaming = $derived(message.status === 'streaming');
@@ -250,6 +254,11 @@
         <span class="sr-only" role="status">{armed ? 'Tap again to regenerate' : ''}</span>
         {@render switcher()}
         <button class="icon-btn size-8" onclick={copy} aria-label="Copy reply"><Icon name={copied ? 'check' : 'copy'} size={20} /></button>
+        {#if parts.content}
+          <button class="icon-btn size-8" onclick={() => (printing = true)} aria-label="Print or save reply" title="Print or save">
+            <Icon name="printer" size={20} />
+          </button>
+        {/if}
         {#if reading || canRead}
           <button
             class="icon-btn size-8 {reading ? 'text-accent' : ''}"
@@ -266,4 +275,7 @@
       </div>
     {/if}
   </div>
+  {#if printing}
+    <PrintView text={parts.content} title={chatTitle} onClose={() => (printing = false)} />
+  {/if}
 {/if}

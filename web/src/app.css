@@ -7,7 +7,8 @@
 @custom-variant wide (@media (min-width: 48rem) and (min-height: 30rem));
 
 /* Semantic colors: warm neutrals with a tawny accent. */
-:root {
+:root,
+.paper {
   --bg: #faf8f5;
   --surface: #ffffff;
   --surface-2: #f2eee8;
@@ -24,6 +25,11 @@
   --ok: #2f7d4f;
   --user-bubble: #efe7dc;
   --code-bg: #f4f1ec;
+  --hl-keyword: #9b4dca;
+  --hl-string: #2f7d4f;
+  --hl-number: #b5541c;
+  --hl-title: #2563c9;
+  --hl-type: #a8641f;
 }
 .dark {
   --bg: #1a1816;
@@ -42,6 +48,11 @@
   --ok: #6fcf97;
   --user-bubble: #312b25;
   --code-bg: #171513;
+  --hl-keyword: #d19af0;
+  --hl-string: #8fd19e;
+  --hl-number: #f0a875;
+  --hl-title: #8ab4f8;
+  --hl-type: #e8b36a;
 }
 /* Before JS picks a theme, follow the OS. */
 @media (prefers-color-scheme: dark) {
@@ -316,63 +327,97 @@ body {
 }
 .hljs-keyword,
 .hljs-selector-tag,
-.hljs-built_in,
-.hljs-meta .hljs-keyword {
-  color: #9b4dca;
+.hljs-built_in {
+  color: var(--hl-keyword);
 }
 .hljs-string,
 .hljs-attr,
 .hljs-template-tag,
 .hljs-addition {
-  color: #2f7d4f;
+  color: var(--hl-string);
 }
 .hljs-number,
 .hljs-literal,
 .hljs-symbol,
 .hljs-bullet {
-  color: #b5541c;
+  color: var(--hl-number);
 }
 .hljs-title,
-.hljs-section,
-.hljs-function .hljs-title,
-.hljs-title.function_ {
-  color: #2563c9;
+.hljs-section {
+  color: var(--hl-title);
 }
 .hljs-type,
-.hljs-class .hljs-title,
 .hljs-title.class_,
+.hljs-class .hljs-title,
 .hljs-variable,
 .hljs-params {
-  color: #a8641f;
+  color: var(--hl-type);
 }
 .hljs-deletion {
   color: var(--danger);
 }
-.dark .hljs-keyword,
-.dark .hljs-selector-tag,
-.dark .hljs-built_in {
-  color: #d19af0;
+
+/* --- printing a reply (PrintView.svelte) --- */
+/* Always the light colors, on white, so the preview matches the paper. */
+.paper {
+  --bg: #ffffff;
+  background: #ffffff;
+  color: var(--text);
+  color-scheme: light;
 }
-.dark .hljs-string,
-.dark .hljs-attr,
-.dark .hljs-addition {
-  color: #8fd19e;
+/* Copy buttons are no use on paper. */
+.paper .codebar button {
+  display: none;
 }
-.dark .hljs-number,
-.dark .hljs-literal,
-.dark .hljs-symbol {
-  color: #f0a875;
-}
-.dark .hljs-title,
-.dark .hljs-section,
-.dark .hljs-title.function_ {
-  color: #8ab4f8;
-}
-.dark .hljs-type,
-.dark .hljs-title.class_,
-.dark .hljs-variable,
-.dark .hljs-params {
-  color: #e8b36a;
+@media print {
+  /* Only the reply, as an ordinary page: a fixed or scrolling box prints
+     just its visible part. */
+  body:has(> .print-view) > #app,
+  .print-bar {
+    display: none;
+  }
+  html:has(.print-view),
+  body:has(> .print-view) {
+    height: auto;
+    background: #ffffff;
+    color-scheme: light;
+  }
+  .print-view,
+  .print-scroll {
+    display: block;
+    position: static;
+    overflow: visible;
+    padding: 0;
+    background: none;
+  }
+  .paper {
+    max-width: none;
+    min-height: 0;
+    padding: 0;
+    border: 0;
+    print-color-adjust: exact;
+    -webkit-print-color-adjust: exact;
+  }
+  /* Nothing can be scrolled on paper: wrap code and show tables whole. */
+  .paper .prose pre {
+    white-space: pre-wrap;
+  }
+  .paper .prose .table-scroll {
+    overflow: visible;
+    mask-image: none !important; /* over the .more-left/.more-right fades */
+  }
+  .paper .prose .katex-display {
+    overflow: visible; /* tall formulas lose their bottom edge otherwise */
+  }
+  .paper .prose :is(th, td) {
+    min-width: 0;
+  }
+  .paper .prose :is(h1, h2, h3, h4, .codebar) {
+    break-after: avoid;
+  }
+  .paper .prose :is(tr, img, .katex-display) {
+    break-inside: avoid;
+  }
 }
 
 mark {

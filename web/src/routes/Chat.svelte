@@ -577,6 +577,7 @@
           {@const sibs = siblings(messages, m)}
           <MessageView
             message={m}
+            chatTitle={conv?.title ?? ''}
             siblingIndex={sibs.findIndex((s) => s.id === m.id)}
             siblingCount={sibs.length}
             {busy}
