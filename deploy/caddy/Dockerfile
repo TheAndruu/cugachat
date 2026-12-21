@@ -1,6 +1,6 @@
 # Caddy + DNS plugins (deSEC, DuckDNS, Cloudflare), built from this folder's go.mod (Dependabot keeps
 # Caddy and the plugin current) onto a distroless, non-root image.
-FROM --platform=$BUILDPLATFORM golang:1.27-alpine@sha256:cf2fc05a29c7c40e7e14c6528ed5ca016d2b82daa1104c8004d9679589c7ed4d AS build
+FROM --platform=$BUILDPLATFORM golang:1.27-alpine@sha256:8a75a689dd0c842764e6df05ff6d8a06fd2c2824f3668352f747bef28e6b39fa AS build
 ARG TARGETOS
 ARG TARGETARCH
 WORKDIR /src
