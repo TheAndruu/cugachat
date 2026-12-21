@@ -92,8 +92,8 @@ github.com/bits-and-blooms/bitset v1.25.0 h1:0Ro0qF4abCkM6SqWPVj29sFhAbMPAZpaDD7
 github.com/bits-and-blooms/bitset v1.25.0/go.mod h1:7hO7Gc7Pp1vODcmWvKMRA9BNmbv6a/7QIWpPxHddWR8=
 github.com/caddy-dns/cloudflare v0.2.4 h1:h51SY6+JeevBcPtQ6xZxGRakYzbGiOXeJCFowQj/bGg=
 github.com/caddy-dns/cloudflare v0.2.4/go.mod h1:Rge8GoKEa65RIUd1GQ9DmOmnjD9FMztz5yiaKvf351E=
-github.com/caddy-dns/desec v1.1.0 h1:wIcSMPmn5FVJtqY606z0mOTO/eaSZfxDbHhgZRXnN2U=
-github.com/caddy-dns/desec v1.1.0/go.mod h1:DVuilduWR0k1NdLRNnPelWnGEAwa6bw5T/DqLGytFV0=
+github.com/caddy-dns/desec v1.1.1 h1:xdLVsx8Xz+UBUCRsEtHnJYSjGuULoQi0W17AVFr6qgM=
+github.com/caddy-dns/desec v1.1.1/go.mod h1:yRK7TJTndq+uIVRbF/7wR0BqkiebqRxRuIbFL4do2rY=
 github.com/caddy-dns/duckdns v0.5.0 h1:XD2xNOzsMZpYTiaXWpJE2i3iWfMucIs8lE+QvuuRjYk=
 github.com/caddy-dns/duckdns v0.5.0/go.mod h1:h+OP22+TarY/S+GWj1Ry/+ZSnNEV2oLOuX5iSRUdim0=
 github.com/caddyserver/caddy/v2 v2.11.9 h1:bhZtcRKQOq0fuLvEgCdPYvUxXyGn9kzjG4lh2332DTE=
@@ -242,8 +242,8 @@ github.com/letsencrypt/pebble/v2 v2.10.1 h1:oKHx3lgN4e5Nno2LKTMrVx+b+NkDptkO9aDi
 github.com/letsencrypt/pebble/v2 v2.10.1/go.mod h1:KtYhQ4YTjT5MtoCZ6RTCXlbrrz6cKyXROCuTpIUDJFY=
 github.com/libdns/cloudflare v0.2.2 h1:XWHv+C1dDcApqazlh08Q6pjytYLgR2a+Y3xrXFu0vsI=
 github.com/libdns/cloudflare v0.2.2/go.mod h1:w9uTmRCDlAoafAsTPnn2nJ0XHK/eaUMh86DUk8BWi60=
-github.com/libdns/desec v1.1.0 h1:kQR65pFeymIRa5wZC9deRcK4nLYvxg4PZZBWFMvMUqg=
-github.com/libdns/desec v1.1.0/go.mod h1:sv+156kKcvdEsPOlvYjZQw92DPTJmydFCI7hcE46MgQ=
+github.com/libdns/desec v1.1.1 h1:1YLIxwfAw36PnZ7rYwvTI4pNgT+AFtICjwA45BQ3rug=
+github.com/libdns/desec v1.1.1/go.mod h1:sv+156kKcvdEsPOlvYjZQw92DPTJmydFCI7hcE46MgQ=
 github.com/libdns/duckdns v0.3.0 h1:YsNlEDrA/F6dOjOCPewS9wqA9OKE5Rduk5eVpAPdcQA=
 github.com/libdns/duckdns v0.3.0/go.mod h1:vYP8yqVE55XmLSj0LM3T2i4GO0tCyepXggsJvMwGwws=
 github.com/libdns/libdns v1.1.1 h1:wPrHrXILoSHKWJKGd0EiAVmiJbFShguILTg9leS/P/U=
@@ -485,8 +485,8 @@ golang.org/x/crypto v0.19.0/go.mod h1:Iy9bg/ha4yyC70EfRS8jz+B6ybOBKMaSxLj6P6oBDf
 golang.org/x/crypto v0.23.0/go.mod h1:CKFgDieR+mRhux2Lsu27y0fO304Db0wZe70UKqHu0v8=
 golang.org/x/crypto v0.32.0/go.mod h1:ZnnJkOaASj8g0AjIduWNlq2NRxL0PlBrbKVyZ6V/Ugc=
 golang.org/x/crypto v0.33.0/go.mod h1:bVdXmD7IV/4GdElGPozy6U7lWdRXA4qyRVGJV57uQ5M=
-golang.org/x/crypto v0.61.0 h1:+NM0C+V6ik1W6g+IfnOCluS/oMe9xRcsUPWL5QRmLqU=
-golang.org/x/crypto v0.61.0/go.mod h1:TGXmdml0XUWQoOrnHpTCpkjJrNiVRC+uPNmK7V7E5Zs=
+golang.org/x/crypto v0.62.0 h1:fnfBGeDTM7ALeYoo88VbAksoKfWscObCOiUvImAbwZo=
+golang.org/x/crypto v0.62.0/go.mod h1:qywgRrkk8CUzHAezvsBJWGQjrBXHTAgebh8POubonFg=
 golang.org/x/crypto/x509roots/fallback v0.0.0-20261030153154-30a33513ff6d h1:5NBkmd8MXirajj6AAEpi4HFVJnVkBNPTL1ggYAKqaws=
 golang.org/x/crypto/x509roots/fallback v0.0.0-20261030153154-30a33513ff6d/go.mod h1:HPze8vhfG6fO06AM+VSvxRm4E3+5Yk375mgrJ5M2z1E=
 golang.org/x/exp v0.0.0-20260908205506-85c1c2202aba h1:Ck8QetSgk912qxWLMCKxd0in+aiyBQyDSMae6e/xmpU=
