@@ -8,6 +8,7 @@
 package livewire
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"log/slog"
@@ -34,8 +35,8 @@ const (
 	// per refresh.
 	maxTries       = 3
 	maxExcerpt     = 500
-	writersHosted  = 4
-	writersAtHome  = 1 // a server at home handles one request at a time best
+	callsHosted    = 4 // to the model, at the same time
+	callsAtHome    = 1 // a server at home handles one request at a time best
 	maxImagesTried = 3
 )
 
@@ -232,6 +233,7 @@ type refresh struct {
 	run           *store.LiveRun
 	manual        bool
 	gate          *fetch.Gate
+	modelTurns    chan struct{}
 	modelFailures atomic.Int32 // in a row
 
 	mu        sync.Mutex
@@ -287,10 +289,15 @@ func (r *refresh) do(ctx context.Context) error {
 	if r.model, err = r.usableModel(ctx, r.sys); err != nil {
 		return &errModelDown{err}
 	}
+	calls := callsHosted
+	if r.model.Custom {
+		calls = callsAtHome
+	}
+	r.modelTurns = make(chan struct{}, calls)
 	if err := r.Store.PruneLive(ctx, r.ImagesDir); err != nil {
 		r.Log.Error("live wire: cleanup", "err", err)
 	}
-	if err := r.readFeeds(ctx); err != nil {
+	if err := r.readSources(ctx); err != nil {
 		return err
 	}
 	if err := r.Store.SaveLiveRun(ctx, r.run); err != nil { // progress for the admin page
@@ -335,39 +342,48 @@ func (r *refresh) do(ctx context.Context) error {
 	return ctx.Err()
 }
 
-// readFeeds checks every followed source for new items.
-func (r *refresh) readFeeds(ctx context.Context) error {
+// readSources checks every followed source for new items.
+func (r *refresh) readSources(ctx context.Context) error {
 	sources, err := r.Store.FollowedLiveSources(ctx)
 	if err != nil {
 		return err
 	}
 	var wg sync.WaitGroup
+	var down *errModelDown
 	for _, src := range sources {
 		if !r.manual && src.RetryAt > store.Now() {
 			continue
 		}
 		r.run.Sources++
 		wg.Go(func() {
-			n, err := r.readFeed(ctx, src)
+			n, err := r.readSource(ctx, src)
 			r.mu.Lock()
 			defer r.mu.Unlock()
 			r.run.Items += n
-			if err != nil {
+			if err != nil && !errors.As(err, &down) {
 				r.run.Failed++
 			}
 		})
 	}
 	wg.Wait()
+	if down != nil {
+		return down
+	}
 	return ctx.Err()
 }
 
-func (r *refresh) readFeed(ctx context.Context, src *store.LiveSource) (int, error) {
-	n, check, err := r.newFromFeed(ctx, src)
-	if ctx.Err() != nil {
-		return n, ctx.Err() // cut short by a restart; not the source's fault
+func (r *refresh) readSource(ctx context.Context, src *store.LiveSource) (int, error) {
+	read := r.newFromFeed
+	if src.Page {
+		read = r.newFromPage
+	}
+	n, check, err := read(ctx, src)
+	var down *errModelDown
+	if ctx.Err() != nil || errors.As(err, &down) {
+		return n, cmp.Or(ctx.Err(), err) // cut short; not the source's fault
 	}
 	if err != nil {
-		check = store.LiveCheck{ETag: src.ETag, LastModified: src.LastModified, Error: feedProblem(err), Failures: src.Failures + 1}
+		check = store.LiveCheck{ETag: src.ETag, LastModified: src.LastModified, Error: sourceProblem(src, err), Failures: src.Failures + 1}
 		// The first retry is at the next refresh; after that, wait longer
 		// each time, up to a day. The slack is for refreshes that start or
 		// get to a source a little earlier than the last time.
@@ -383,12 +399,18 @@ func (r *refresh) readFeed(ctx context.Context, src *store.LiveSource) (int, err
 	return n, err
 }
 
-func feedProblem(err error) string {
+func sourceProblem(src *store.LiveSource, err error) string {
 	switch err := statusErr(err); {
 	case errors.Is(err, errLocked):
 		return "The site now needs a subscription or blocks automated readers."
+	case errors.Is(err, errGone) && src.Page:
+		return "The page is no longer at this address."
 	case errors.Is(err, errGone):
 		return "The feed is no longer at this address."
+	case errors.Is(err, errPageEmpty):
+		return "The page came without any text to read. The site may be blocking automated readers."
+	case errors.Is(err, errPageNews):
+		return "The model couldn't tell what's new on this page."
 	case errors.Is(err, errWebPage):
 		return "The site sent a web page instead of its feed. It may be blocking automated readers, or the feed may be gone."
 	case errors.Is(err, errNotFeed):
@@ -397,15 +419,20 @@ func feedProblem(err error) string {
 	return "The site couldn't be reached."
 }
 
-func (r *refresh) newFromFeed(ctx context.Context, src *store.LiveSource) (int, store.LiveCheck, error) {
+// getSource downloads a source, or just finds out that it hasn't changed if
+// ifChanged is set.
+func (r *refresh) getSource(ctx context.Context, src *store.LiveSource, ifChanged bool, maxBytes int) (*fetch.Response, store.LiveCheck, error) {
 	var check store.LiveCheck
 	leave, err := r.gate.Enter(ctx, src.URL)
 	if err != nil {
-		return 0, check, err
+		return nil, check, err
 	}
-	header := feedHeader.Clone()
-	// Ask only for changes, unless there's nothing stored to add them to.
-	if have, err := r.Store.HasLiveItems(ctx, src.ID); err == nil && have {
+	defer leave()
+	header := http.Header{}
+	if !src.Page {
+		header = feedHeader.Clone()
+	}
+	if ifChanged {
 		if src.ETag != "" {
 			header.Set("If-None-Match", src.ETag)
 		}
@@ -413,15 +440,26 @@ func (r *refresh) newFromFeed(ctx context.Context, src *store.LiveSource) (int, 
 			header.Set("If-Modified-Since", src.LastModified)
 		}
 	}
-	resp, err := r.Fetcher.Get(ctx, src.URL, header, fetch.MaxBodyBytes)
-	leave()
+	resp, err := r.Fetcher.Get(ctx, src.URL, header, maxBytes)
 	if err != nil {
-		return 0, check, err
+		return nil, check, err
 	}
 	check.ETag, check.LastModified = resp.Header.Get("ETag"), resp.Header.Get("Last-Modified")
 	if resp.Status == http.StatusNotModified {
 		check.ETag, check.LastModified = src.ETag, src.LastModified
-		return 0, check, nil
+	}
+	return resp, check, nil
+}
+
+func (r *refresh) newFromFeed(ctx context.Context, src *store.LiveSource) (int, store.LiveCheck, error) {
+	// Ask for everything if there's nothing stored to add changes to.
+	have, err := r.Store.HasLiveItems(ctx, src.ID)
+	if err != nil {
+		return 0, store.LiveCheck{}, err
+	}
+	resp, check, err := r.getSource(ctx, src, have, fetch.MaxBodyBytes)
+	if err != nil || resp.Status == http.StatusNotModified {
+		return 0, check, err
 	}
 	feed, err := ParseFeed(resp.Body, resp.URL)
 	if err != nil {
@@ -434,7 +472,8 @@ func (r *refresh) newFromFeed(ctx context.Context, src *store.LiveSource) (int, 
 	texts := map[string]string{}
 	var items []store.LiveItem
 	for _, it := range feed.Items {
-		if it.Published.IsZero() || it.Published.After(now) {
+		undated := it.Published.IsZero()
+		if undated || it.Published.After(now) {
 			it.Published = now
 		}
 		// Some feeds list old favorites among the news.
@@ -447,7 +486,7 @@ func (r *refresh) newFromFeed(ctx context.Context, src *store.LiveSource) (int, 
 		}
 		texts[key] = shorten(it.Text, maxArticleChars)
 		items = append(items, store.LiveItem{Key: key, URL: it.URL, Title: shorten(it.Title, 300),
-			Excerpt: shorten(it.Text, maxExcerpt), ImageURL: it.ImageURL, PublishedAt: it.Published.UnixMilli()})
+			Excerpt: shorten(it.Text, maxExcerpt), ImageURL: it.ImageURL, PublishedAt: it.Published.UnixMilli(), Undated: undated})
 	}
 	r.mu.Lock()
 	r.feedTexts[src.ID] = texts
@@ -518,6 +557,9 @@ func (r *refresh) readArticles(ctx context.Context, perUser map[int64][]*store.L
 // readItem reads one item's article, or returns nil if there's nothing to
 // use, now or ever.
 func (r *refresh) readItem(ctx context.Context, it *store.LiveItem) *candidate {
+	if it.Body != "" {
+		return &candidate{LiveItem: it, text: it.Body}
+	}
 	leave, err := r.gate.Enter(ctx, it.URL)
 	if err != nil {
 		return nil
@@ -538,10 +580,18 @@ func (r *refresh) readItem(ctx context.Context, it *store.LiveItem) *candidate {
 		if len(art.Text) > len(c.text) {
 			c.text = art.Text
 		}
+		if it.Undated && !art.Published.IsZero() {
+			// Pages link to old articles too.
+			if old := time.Now().Add(-store.LiveRetention); art.Published.Before(old) && art.Modified.Before(old) {
+				err = errOld
+			} else if art.Published.After(old) && art.Published.Before(time.Now()) {
+				it.PublishedAt, it.Undated = art.Published.UnixMilli(), false
+			}
+		}
 	}
 	// The feed's own text can stand in for an article that didn't load, but
 	// not for one that's locked: its link would lead to a paywall.
-	usable := !errors.Is(err, errLocked) && !errors.Is(err, errGone) && (err == nil || len(c.text) >= minArticleChars)
+	usable := !errors.Is(err, errLocked) && !errors.Is(err, errGone) && !errors.Is(err, errOld) && (err == nil || len(c.text) >= minArticleChars)
 	switch {
 	case usable:
 		if it.Excerpt == "" {
@@ -575,24 +625,14 @@ func (r *refresh) makeFeed(ctx context.Context, userID int64, items []*candidate
 		seen = append(seen, c.Key)
 	}
 
-	writers := writersHosted
-	if r.model.Custom {
-		writers = writersAtHome
-	}
 	entries := make([]*store.LiveEntry, len(s.stories))
 	errs := make([]error, len(s.stories))
-	turns := make(chan struct{}, writers)
 	wctx, stop := context.WithCancel(ctx)
 	defer stop()
 	var wg sync.WaitGroup
 	if failure == nil {
 		for i, story := range s.stories {
 			wg.Go(func() {
-				turns <- struct{}{}
-				defer func() { <-turns }()
-				if wctx.Err() != nil {
-					return
-				}
 				entries[i], errs[i] = r.entry(wctx, userID, story)
 				var down *errModelDown
 				if errors.As(errs[i], &down) {
@@ -655,7 +695,10 @@ func (r *refresh) entry(ctx context.Context, userID int64, story []*candidate) (
 	}
 	e := &store.LiveEntry{Title: w.Title, Summary: w.Summary, Topics: w.Topics, Image: w.image, PublishedAt: story[0].PublishedAt}
 	for _, c := range story {
-		e.Links = append(e.Links, store.LiveLink{Source: c.SourceTitle, Title: c.Title, URL: c.URL})
+		// Several parts of a page can be one story.
+		if !slices.ContainsFunc(e.Links, func(l store.LiveLink) bool { return l.URL == c.URL }) {
+			e.Links = append(e.Links, store.LiveLink{Source: c.SourceTitle, Title: c.Title, URL: c.URL})
+		}
 	}
 	return e, nil
 }

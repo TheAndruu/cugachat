@@ -74,7 +74,7 @@
       <div class="text-xs text-danger">{s.error} {s.retry_at > Date.now() ? `Trying again ${soon(s.retry_at)} or later.` : 'Trying again at the next refresh.'}</div>
     {:else}
       <div class="truncate text-xs text-muted">
-        {siteName(s.site_url || s.url)}{#if s.following}{s.checked_at ? ` · checked ${timeAgo(s.checked_at)}` : ' · starts at the next refresh'}{/if}
+        {siteName(s.site_url || s.url)}{s.page ? ' · no feed found' : ''}{#if s.following}{s.checked_at ? ` · checked ${timeAgo(s.checked_at)}` : ' · starts at the next refresh'}{/if}
       </div>
     {/if}
   </div>
@@ -87,7 +87,7 @@
     <div class="flex flex-col gap-6">
       <section>
         <h3 class="text-sm font-medium">Your sources</h3>
-        <p class="mb-2 mt-0.5 text-xs text-muted">Add a news site, a blog or an RSS feed. Only you can see what you add here.</p>
+        <p class="mb-2 mt-0.5 text-xs text-muted">Add a news site, a blog, an RSS feed or any page that gets updates. Only you can see what you add here.</p>
         {#if own.length}
           <ul class="mb-3 divide-y divide-line">
             {#each own as s (s.id)}

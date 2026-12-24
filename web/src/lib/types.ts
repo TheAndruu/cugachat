@@ -174,6 +174,8 @@ export interface LiveSource {
   url: string;
   site_url: string;
   title: string;
+  /** It has no feed, so the page itself is read. */
+  page: boolean;
   /** On the admin's list, rather than added by the user. */
   suggested: boolean;
   following: boolean;
@@ -189,11 +191,13 @@ export interface LiveSettings {
   status: LiveStatus;
 }
 
-/** A feed found at an address, checked and ready to add. */
+/** A source found at an address, checked and ready to add. */
 export interface LivePreview {
   url: string;
   site_url: string;
   title: string;
+  /** There's no feed, so the page itself would be read. */
+  page: boolean;
   items: { title: string; published_at: number }[];
   /** Some of its articles couldn't be read. */
   mixed: boolean;

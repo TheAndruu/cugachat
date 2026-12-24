@@ -38,6 +38,9 @@ type fakeModel struct {
 	err           error  // fail every call
 	failWrite     string // answer nonsense for stories containing this
 	omit          string // leave items containing this out, always
+	pages         int    // how many times it was asked what's new on a page
+	lastPage      string
+	failPage      bool // answer nonsense about pages
 }
 
 func (f *fakeModel) Info() provider.Info { return provider.Info{ID: "deepinfra", Name: "Fake"} }
@@ -48,6 +51,7 @@ func (f *fakeModel) ListModels(context.Context, string) ([]store.SyncedModel, er
 var (
 	itemRe  = regexp.MustCompile(`(?s)\[(\d+)\] Source: (.*?)\n\n`)
 	eventRe = regexp.MustCompile(`event-\w+`)
+	newsRe  = regexp.MustCompile(`(?m)^\[(\d+)(→?)\] (.*NEWS.*)\n(?:    Before: (.*))?`)
 )
 
 func (f *fakeModel) ChatStream(_ context.Context, _ string, req provider.ChatRequest, _ func(provider.Delta)) (*provider.Result, error) {
@@ -65,6 +69,27 @@ func (f *fakeModel) ChatStream(_ context.Context, _ string, req provider.ChatReq
 		}
 		title := regexp.MustCompile(`headline="([^"]*)"`).FindStringSubmatch(user)[1]
 		b, _ := json.Marshal(map[string]any{"title": title, "summary": []string{fmt.Sprintf("From %d articles.", strings.Count(user, "<article")), "More."}, "topics": []string{"news"}})
+		return &provider.Result{Content: string(b), Usage: usage}, nil
+	}
+	if req.Messages[0].Content == pagePrompt {
+		// Every passage with "NEWS" is a story, unless its link said that before.
+		f.pages++
+		f.lastPage = user
+		if f.failPage {
+			return &provider.Result{Content: "Nothing much.", Usage: usage}, nil
+		}
+		stories := []map[string]any{}
+		for _, m := range newsRe.FindAllStringSubmatch(user, -1) {
+			link := "0"
+			if m[2] != "" {
+				link = m[1]
+			}
+			if strings.Contains(m[4], "NEWS") {
+				continue
+			}
+			stories = append(stories, map[string]any{"headline": "New: " + strings.TrimSpace(strings.Split(m[3], ".")[0]), "passages": []string{m[1]}, "link": link})
+		}
+		b, _ := json.Marshal(map[string]any{"stories": stories})
 		return &provider.Result{Content: string(b), Usage: usage}, nil
 	}
 	f.sorts++
@@ -249,7 +274,7 @@ func (r *rig) user(name string, feeds ...string) int64 {
 
 func (r *rig) follow(user int64, feed string) {
 	r.t.Helper()
-	if err := r.Store.AddLiveSource(r.t.Context(), user, r.site.URL+"/feed/"+feed, "", feed); err != nil {
+	if err := r.Store.AddLiveSource(r.t.Context(), user, store.NewLiveSource{URL: r.site.URL + "/feed/" + feed, Title: feed}); err != nil {
 		r.t.Fatal(err)
 	}
 }
@@ -497,7 +522,7 @@ func TestOnlyFollowedSourcesAreRead(t *testing.T) {
 	r := newRig(t)
 	r.site.set("wire", "One")
 	r.site.set("quiet", "Two")
-	if err := r.Store.SuggestLiveSource(t.Context(), r.site.URL+"/feed/quiet", "", "quiet"); err != nil {
+	if err := r.Store.SuggestLiveSource(t.Context(), store.NewLiveSource{URL: r.site.URL + "/feed/quiet", Title: "quiet"}); err != nil {
 		t.Fatal(err)
 	}
 	ann := r.user("ann", "wire")
@@ -625,11 +650,12 @@ func TestProbe(t *testing.T) {
 		t.Errorf("one locked: %+v", list)
 	}
 
-	// No feed advertised, but there's one in a usual place.
+	// No feed advertised, but there's one in a usual place. Without that, the
+	// page itself is offered.
 	s.feeds["main"], s.feeds["politics"] = nil, nil
-	s.html["/blog"] = "<html><body>" + para + "</body></html>"
-	if _, why := probe("/blog"); why != refusedNoFeed {
-		t.Errorf("no feed: %q", why)
+	s.html["/blog"] = "<html><head><title>My blog</title></head><body>" + para + `<a href="/x">x</a></body></html>`
+	if list, why := probe("/blog"); len(list) != 1 || !list[0].Page || list[0].Title != "My blog" || list[0].URL != s.URL+"/blog" || len(list[0].Items) != 1 {
+		t.Errorf("no feed: %+v %s", list, why)
 	}
 	s.html["/feed.xml"] = `<rss><channel><title>Hidden</title><item><title>x</title><link>/x</link></item></channel></rss>`
 	if list, why := probe("/blog"); len(list) != 1 || list[0].Title != "Hidden" {
@@ -653,11 +679,29 @@ func TestProbe(t *testing.T) {
 	if _, why := probe("/feed/empty"); !strings.Contains(why, "no stories") {
 		t.Errorf("empty: %q", why)
 	}
-	// It has a feed, but we aren't let in.
-	s.html["/guarded"] = `<link rel="alternate" type="application/rss+xml" href="/guarded/rss">` + para
+	// It has a feed, but we aren't let in; nor to the articles on the page.
+	links := ""
+	for _, n := range []string{"one", "two", "three", "four", "five"} {
+		links += `<h3><a href="/locked-` + n + `">A long headline about number ` + n + `</a></h3>`
+		s.answer("/locked-"+n, 403)
+	}
+	s.html["/guarded"] = `<link rel="alternate" type="application/rss+xml" href="/guarded/rss">` + para + links
 	s.answer("/guarded/rss", 403)
 	if _, why := probe("/guarded"); why != refusedLocked {
 		t.Errorf("guarded: %q", why)
+	}
+	// One readable article is enough, with or without the feed.
+	s.answer("/locked-one", 0)
+	if list, why := probe("/guarded"); len(list) != 1 || !list[0].Page || !list[0].Mixed || len(list[0].Items) != 1 || !strings.HasSuffix(list[0].Items[0].Title, "one") {
+		t.Errorf("guarded page: %+v %s", list, why)
+	}
+	s.html["/members"] = `<script type="application/ld+json">{"isAccessibleForFree": false}</script>` + para
+	if _, why := probe("/members"); why != refusedLocked {
+		t.Errorf("members: %q", why)
+	}
+	s.html["/menu"] = strings.Repeat(`<p><a href="/a">Some section of the site</a></p>`, 30) + strings.Repeat("<p>Menu</p>", 60)
+	if _, why := probe("/menu"); why != refusedNoFeed {
+		t.Errorf("menu: %q", why)
 	}
 	// A site that doesn't answer isn't searched for feeds.
 	s.answer("/broken", -1)
@@ -731,26 +775,27 @@ func TestProbeFindsHiddenFeeds(t *testing.T) {
 
 	// A page within the site gets its section's feed if there is one. Arc
 	// answers with an empty feed if there isn't.
-	s.html["/news/local/"], s.html["/news/odd/"] = para, para
+	s.html["/news/local/"], s.html["/news/odd/"] = para+`<a href="/a">a</a>`, para
 	s.html["/arc/outboundfeeds/rss/category/news/local/"] = rss("The Paper", "a")
 	s.html["/arc/outboundfeeds/rss/category/news/odd/"] = rss("The Paper")
 	want("/news/local/", "/arc/outboundfeeds/rss/category/news/local/?outputType=xml The Paper · Local")
-	want("/news/odd/", "/arc/outboundfeeds/rss/?outputType=xml The Paper")
+	// With no sign that the feed is about the page, the page is offered too.
+	want("/news/odd/", "/arc/outboundfeeds/rss/?outputType=xml The Paper", "/news/odd/ 127.0.0.1")
 
 	// An article's own feed has its comments, not news.
-	s.html["/story"] = para
+	s.html["/story"] = para + `<a href="/b">b</a>`
 	s.html["/story/feed/"] = rss("Comments on: Story", "d")
 	want("/story", "/arc/outboundfeeds/rss/?outputType=xml The Paper")
 
 	// If the site advertises feeds, those are the ones.
 	s.html["/blog"] = `<link rel="alternate" type="application/atom+xml" href="/blog/atom.xml"><link rel="alternate" type="application/rss+xml" href="/blog/rss.xml">` + para +
-		`<a href="/out/rss/local/">Local</a>`
+		`<a href="/out/rss/local/">Local</a> <a href="/e">e</a>`
 	s.html["/blog/atom.xml"], s.html["/blog/rss.xml"] = atom("Blog", "e"), rss("Blog", "e")
 	want("/blog", "/blog/atom.xml 127.0.0.1 · Blog")
 
 	// Feeds with the same name are told apart, even if the section is a word
 	// that's also in the name.
-	s.html["/tv"] = `<link rel="alternate" type="text/xml" href="/tv/rss"><link rel="alternate" type="text/xml" href="/tv/news/rss">` + para
+	s.html["/tv"] = `<link rel="alternate" type="text/xml" href="/tv/rss"><link rel="alternate" type="text/xml" href="/tv/news/rss">` + para + `<a href="/f">f</a>`
 	s.html["/tv/rss"], s.html["/tv/news/rss"] = rss("TV News 6", "f"), rss("TV News 6", "g")
 	want("/tv", "/tv/rss TV News 6", "/tv/news/rss TV News 6 · News")
 }

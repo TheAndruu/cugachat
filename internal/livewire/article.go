@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"regexp"
 	"strings"
+	"time"
 
 	"codeberg.org/readeck/go-readability/v2"
 
@@ -30,16 +31,20 @@ var (
 	errNoText = errors.New("has no readable text")
 	// errGone means the page doesn't exist.
 	errGone = errors.New("page not found")
+	// errOld means that it isn't news.
+	errOld = errors.New("is more than a week old")
 )
 
 // permanent reports whether trying again later won't help.
 func permanent(err error) bool {
-	return errors.Is(err, errLocked) || errors.Is(err, errNoText) || errors.Is(err, errGone) || errors.Is(err, fetch.ErrBlocked)
+	return errors.Is(err, errLocked) || errors.Is(err, errNoText) || errors.Is(err, errGone) || errors.Is(err, errOld) || errors.Is(err, fetch.ErrBlocked)
 }
 
 type article struct {
-	Text     string
-	ImageURL string
+	Text      string
+	ImageURL  string
+	Published time.Time // zero if the page doesn't say, like Modified
+	Modified  time.Time
 }
 
 // lockedRe matches what publishers put in a page to tell search engines that
@@ -62,7 +67,7 @@ func statusErr(err error) error {
 
 // readArticle downloads an article and finds its text and main picture.
 func readArticle(ctx context.Context, f *fetch.Fetcher, rawURL string) (*article, error) {
-	resp, err := f.Get(ctx, rawURL, nil, fetch.MaxBodyBytes)
+	resp, err := f.Get(ctx, rawURL, nil, maxPageBytes)
 	if err != nil {
 		return nil, statusErr(err)
 	}
@@ -77,6 +82,8 @@ func readArticle(ctx context.Context, f *fetch.Fetcher, rawURL string) (*article
 			return nil, errNoText
 		}
 		a.ImageURL = resolve(resp.URL, doc.ImageURL())
+		a.Published, _ = doc.PublishedTime()
+		a.Modified, _ = doc.ModifiedTime()
 		var b strings.Builder
 		if doc.Node != nil && doc.RenderText(&b) == nil {
 			a.Text = cleanSpace(b.String())

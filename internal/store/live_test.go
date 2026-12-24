@@ -83,8 +83,8 @@ func TestLiveSources(t *testing.T) {
 		}
 		return list
 	}
-	check(s.SuggestLiveSource(ctx, "https://a.example/feed", "https://a.example", "A"))
-	check(s.AddLiveSource(ctx, ann, "https://p.example/feed", "", "Private"))
+	check(s.SuggestLiveSource(ctx, NewLiveSource{URL: "https://a.example/feed", SiteURL: "https://a.example", Title: "A"}))
+	check(s.AddLiveSource(ctx, ann, NewLiveSource{URL: "https://p.example/feed", Title: "Private"}))
 
 	private := want(ann, "A", "Private")[1]
 	suggested := want(bob, "A")[0] // not what Ann added

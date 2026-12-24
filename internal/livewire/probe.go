@@ -2,6 +2,7 @@ package livewire
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"errors"
 	"net/http"
@@ -12,23 +13,32 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 
 	"golang.org/x/net/html"
 
+	"cugachat/internal/store"
 	"cugachat/internal/tools/fetch"
 )
 
-// Preview is a feed someone can add, checked and ready to show them.
+// Preview is a source someone can add, checked and ready to show them.
 type Preview struct {
-	URL     string        `json:"url"`
-	SiteURL string        `json:"site_url"`
-	Title   string        `json:"title"`
-	Items   []PreviewItem `json:"items"` // the newest few
+	URL     string `json:"url"`
+	SiteURL string `json:"site_url"`
+	Title   string `json:"title"`
+	// Page is true if there's no feed, so the page itself would be read.
+	Page  bool          `json:"page"`
+	Items []PreviewItem `json:"items"` // the newest few
 	// Mixed is true if some of the articles tried couldn't be read, so some
 	// stories will be skipped.
 	Mixed bool `json:"mixed"`
 
 	keys []string // of all its items, to recognize the same feed elsewhere
+}
+
+// Source is what to store for it.
+func (p *Preview) Source() store.NewLiveSource {
+	return store.NewLiveSource{URL: p.URL, SiteURL: p.SiteURL, Title: p.Title, Page: p.Page}
 }
 
 type PreviewItem struct {
@@ -44,7 +54,7 @@ func (e *RefusedError) Error() string { return e.Reason }
 const (
 	refusedLocked  = "This site can't be used: it needs a subscription or blocks automated readers."
 	refusedBrowser = "This page can't be used: it has no feed and hardly any text to read. It may only work in a browser, or be blocking automated readers."
-	refusedNoFeed  = "No RSS or Atom feed was found here, and Live Wire can't follow pages without one yet. If you know the site has a feed, enter the feed's own address."
+	refusedNoFeed  = "No RSS or Atom feed was found here, and the page itself can't be used: its stories can't be read. If you know the site has a feed, enter the feed's own address."
 	refusedLater   = "This site couldn't be reached. Check the address, or try again later."
 )
 
@@ -53,7 +63,7 @@ const (
 	probeKept    = time.Hour // how long a preview can be used to add the source
 	maxFeeds     = 12        // offered for one address
 	maxFeedLinks = 24        // tried per round
-	maxPageBytes = 15 << 20  // some homepages are enormous
+	maxPageBytes = 15 << 20  // some homepages and live reports are enormous
 
 	maxFetches        = 8
 	maxFetchesPerSite = 2
@@ -67,8 +77,8 @@ var errEmptyFeed = &RefusedError{"This feed has no stories in it."}
 var feedHeader = http.Header{"Accept": {"application/rss+xml, application/atom+xml, application/xml;q=0.9, text/xml;q=0.9, text/html;q=0.8, */*;q=0.5"}}
 
 // Probe finds the feeds for an address, which may be a feed or a website, and
-// checks that their articles can be read. The error is a *RefusedError when
-// there's a reason to show.
+// checks that their articles can be read. If there are none, it may offer the
+// page itself. The error is a *RefusedError when there's a reason to show.
 func (s *Service) Probe(ctx context.Context, raw string) ([]Preview, error) {
 	ctx, cancel := context.WithTimeout(ctx, probeTimeout)
 	defer cancel()
@@ -127,6 +137,17 @@ func (s *Service) Probe(ctx context.Context, raw string) ([]Preview, error) {
 			if refused == nil {
 				refused = err
 			}
+		}
+	}
+	// Without a feed, the page itself may do. That includes a feed that's
+	// empty or closed, and ones that are about something else, as when a
+	// site's changelog only mentions the feed of its blog.
+	if resp != nil && page.text >= minArticleChars && !page.about(found) {
+		preview, err := p.checkPage(ctx, resp)
+		if err == nil {
+			found = append(found, *preview)
+		} else if refused == nil {
+			refused = err
 		}
 	}
 	if len(found) > 0 {
@@ -248,36 +269,7 @@ func (p *probe) checkFeed(ctx context.Context, feedURL string, f *Feed) (*Previe
 	if len(f.Items) == 0 {
 		return nil, errEmptyFeed
 	}
-	sample := sampleItems(f.Items)
-	errs := make([]error, len(sample))
-	var wg sync.WaitGroup
-	for i, it := range sample {
-		wg.Go(func() {
-			leave, err := p.gate.Enter(ctx, it.URL)
-			if err != nil {
-				errs[i] = err
-				return
-			}
-			defer leave()
-			_, err = readArticle(ctx, p.Fetcher, it.URL)
-			if errors.Is(err, errNoText) && len(it.Text) >= minArticleChars {
-				err = nil // the feed itself has enough
-			}
-			errs[i] = err
-		})
-	}
-	wg.Wait()
-	readable, locked, temporary := 0, 0, 0
-	for _, err := range errs {
-		switch {
-		case err == nil:
-			readable++
-		case errors.Is(err, errLocked):
-			locked++
-		case !permanent(err):
-			temporary++
-		}
-	}
+	readable, locked, temporary := tally(p.tryArticles(ctx, sampleItems(f.Items)))
 	if readable == 0 {
 		switch {
 		case locked > 0:
@@ -302,13 +294,130 @@ func (p *probe) checkFeed(ctx context.Context, feedURL string, f *Feed) (*Previe
 	return out, nil
 }
 
+// tryArticles opens articles to see which can be read.
+func (p *probe) tryArticles(ctx context.Context, sample []FeedItem) []error {
+	errs := make([]error, len(sample))
+	var wg sync.WaitGroup
+	for i, it := range sample {
+		wg.Go(func() {
+			leave, err := p.gate.Enter(ctx, it.URL)
+			if err != nil {
+				errs[i] = err
+				return
+			}
+			defer leave()
+			_, err = readArticle(ctx, p.Fetcher, it.URL)
+			if errors.Is(err, errNoText) && len(it.Text) >= minArticleChars {
+				err = nil // the feed itself has enough
+			}
+			errs[i] = err
+		})
+	}
+	wg.Wait()
+	return errs
+}
+
+// tally counts how many articles could be read, were locked, and might work
+// another time.
+func tally(errs []error) (readable, locked, temporary int) {
+	for _, err := range errs {
+		switch {
+		case err == nil:
+			readable++
+		case errors.Is(err, errLocked):
+			locked++
+		case !permanent(err):
+			temporary++
+		}
+	}
+	return readable, locked, temporary
+}
+
+// checkPage sees if a page can be followed by itself. Its stories may be
+// behind links, as on a news site, or on the page, such as a list of notices.
+func (p *probe) checkPage(ctx context.Context, resp *fetch.Response) (*Preview, error) {
+	if lockedRe.Match(resp.Body) {
+		return nil, &RefusedError{refusedLocked}
+	}
+	pg := readPage(resp.Body, resp.URL)
+	u := *resp.URL
+	u.Fragment = ""
+	out := &Preview{URL: u.String(), SiteURL: u.String(), Title: pg.title, Page: true}
+	named := pg.siteName != "" && fetch.SiteOf("https://"+pg.siteName) != fetch.SiteOf(out.URL)
+	if home := strings.Trim(u.Path, "/") == ""; out.Title == "" || home && named {
+		out.Title = cmp.Or(pg.siteName, fetch.SiteOf(out.URL))
+	} else if home {
+		out.Title = nameInTitle(out.Title, fetch.SiteOf(out.URL))
+	}
+	out.Title = shorten(out.Title, 80)
+
+	headlines, texts := pg.headlines(out.URL)
+	if len(headlines) >= minHeadlines {
+		sample := spread(headlines, 4)
+		errs := p.tryArticles(ctx, sample)
+		readable, locked, _ := tally(errs)
+		if readable == 0 && locked > 0 {
+			return nil, &RefusedError{refusedLocked}
+		}
+		if readable > 0 {
+			out.Mixed = locked > 0
+			for i, h := range sample {
+				if errs[i] == nil && len(out.Items) < 3 {
+					out.Items = append(out.Items, PreviewItem{Title: shorten(h.Title, 150)})
+				}
+			}
+			return out, nil
+		}
+	}
+	chars := 0
+	for _, t := range texts {
+		if chars += len(t); len(out.Items) < 3 {
+			out.Items = append(out.Items, PreviewItem{Title: shorten(t, 150)})
+		}
+	}
+	if chars < minArticleChars {
+		return nil, &RefusedError{refusedNoFeed}
+	}
+	return out, nil
+}
+
+// nameInTitle finds a site's name in the title of its homepage, which often
+// has a slogan too: "ESPN - Serving Sports Fans" is just "ESPN".
+func nameInTitle(title, site string) string {
+	domain, _, _ := strings.Cut(site, ".")
+	for _, part := range titlePartRe.Split(title, -1) {
+		name := strings.Map(func(r rune) rune {
+			if unicode.IsLetter(r) || unicode.IsDigit(r) {
+				return unicode.ToLower(r)
+			}
+			return -1
+		}, part)
+		if name != "" && name == strings.ReplaceAll(domain, "-", "") {
+			return strings.TrimSpace(part)
+		}
+	}
+	return title
+}
+
+// spread picks n items from all over a list. The first links on a page are
+// often promotions.
+func spread(items []FeedItem, n int) []FeedItem {
+	items = items[:min(len(items), 20)]
+	var out []FeedItem
+	for i := range min(n, len(items)) {
+		out = append(out, items[i*len(items)/n])
+	}
+	return out
+}
+
 var (
+	titlePartRe = regexp.MustCompile(`\s+[-–—|·:]\s+|:\s+|\s*\|\s*`)
 	// feedPartRe matches the parts of a feed's address that only say that it's
 	// a feed.
 	feedPartRe = regexp.MustCompile(`^(rss[0-9]?|atom|rdf|xml|(rss|outbound)?feeds?|index(-.*)?|)$`)
 	sectionRe  = regexp.MustCompile(`^[a-z]+(-[a-z]+)*$`)
 	// notSections don't say what a feed is about.
-	notSections = []string{"all", "arc", "article", "articles", "blog", "content", "default", "everything", "full", "headlines", "home", "homepage", "latest", "main",
+	notSections = []string{"all", "api", "arc", "article", "articles", "blog", "content", "default", "everything", "full", "headlines", "home", "homepage", "latest", "main",
 		"posts", "public", "releases", "search", "stories", "tags", "top", "topstories", "videos"}
 	// vagueRe matches titles that don't say whose feed it is.
 	vagueRe = regexp.MustCompile(`(?i)^(home ?page|home|blog|((top|latest|breaking|local|all) )?(news|stories|headlines|articles|posts)|(rss )?feed|rss)$`)
@@ -367,12 +476,24 @@ func sampleItems(items []FeedItem) []FeedItem {
 
 // pageLinks is what a web page says about feeds.
 type pageLinks struct {
-	advertised []string // in its header, for feed readers
-	linked     []string // links that look like a feed, or like a list of them
-	text       int      // characters of readable text on the page
+	advertised []string        // in its header, for feed readers
+	linked     []string        // links that look like a feed, or like a list of them
+	text       int             // characters of readable text on the page
+	home       bool            // it's the site's homepage
+	keys       map[string]bool // everything it links to, as item keys
+}
+
+// about reports whether feeds are what someone who enters the page's address
+// is after: the site's main feeds for its homepage, and otherwise ones with
+// something that's also on the page, or that the page links to.
+func (l *pageLinks) about(feeds []Preview) bool {
+	return len(feeds) > 0 && (l.home || slices.ContainsFunc(feeds, func(f Preview) bool {
+		return slices.Contains(l.linked, f.URL) || slices.ContainsFunc(f.keys, func(k string) bool { return l.keys[k] })
+	}))
 }
 
 func findLinks(body []byte, base *url.URL) (out pageLinks) {
+	out.home, out.keys = strings.Trim(base.Path, "/") == "", map[string]bool{}
 	doc, err := html.Parse(bytes.NewReader(body))
 	if err != nil {
 		return out
@@ -388,27 +509,20 @@ func findLinks(body []byte, base *url.URL) (out pageLinks) {
 			out.text += len(oneLine(n.Data))
 		}
 		if n.Type == html.ElementNode {
-			attr := func(name string) string {
-				for _, a := range n.Attr {
-					if a.Key == name {
-						return a.Val
-					}
-				}
-				return ""
-			}
 			switch n.Data {
 			case "script", "style", "noscript", "template":
 				return
 			case "link":
-				t := strings.ToLower(attr("type"))
-				if slices.Contains(strings.Fields(strings.ToLower(attr("rel"))), "alternate") &&
+				t := strings.ToLower(attr(n, "type"))
+				if slices.Contains(strings.Fields(strings.ToLower(attr(n, "rel"))), "alternate") &&
 					(strings.Contains(t, "rss") || strings.Contains(t, "atom") || strings.Contains(t, "rdf") || t == "application/xml" || t == "text/xml") &&
-					!strings.Contains(strings.ToLower(attr("title")+attr("href")), "comments") {
-					add(&out.advertised, attr("href"))
+					!strings.Contains(strings.ToLower(attr(n, "title")+attr(n, "href")), "comments") {
+					add(&out.advertised, attr(n, "href"))
 				}
 			case "a":
-				if u, err := url.Parse(strings.TrimSpace(attr("href"))); err == nil && looksLikeFeed(u) {
-					add(&out.linked, attr("href"))
+				out.keys[itemKey(resolve(base, attr(n, "href")))] = true
+				if u, err := url.Parse(strings.TrimSpace(attr(n, "href"))); err == nil && looksLikeFeed(u) {
+					add(&out.linked, attr(n, "href"))
 				}
 			}
 		}

@@ -17,7 +17,8 @@ import (
 // Two kinds of model calls make a feed. The first sorts a person's new items:
 // what to leave out, and which are about the same story. The second writes one
 // story. Kept apart, a bad answer costs one entry and not the whole refresh,
-// and stories that several people get are written once.
+// and stories that several people get are written once. (Sources without a feed
+// need a third kind, to find their items; see page.go.)
 //
 // The model only sees text and only answers with text. Links and pictures are
 // attached by code, so it can't make them up, and nothing written in an
@@ -47,6 +48,8 @@ const writePrompt = `You are an editor at a well-written news magazine. You writ
 - "topics": 2 or 3 short topics the story is about, from specific to general, such as a person, company or event, then a subject. The last is the broad subject in one or two words, such as Politics or Space, and is shown above the headline. The reader can use them all to hide similar stories.
 
 Write plain, lively prose: active verbs, concrete words, short and long sentences mixed. Get straight to the story, without phrases like "the article reports" or "in a shocking turn". Keep a serious tone for serious news.
+
+If the articles say little, write less: one or two sentences can be enough. Never pad.
 
 Use only what the articles say. Don't add facts, background or opinions of your own. Quote only words that are in the articles. No Markdown and no links. Write in the language of the articles; if they differ, use English.
 
@@ -81,6 +84,12 @@ func (r *refresh) ask(ctx context.Context, userID int64, system, user string, an
 	prov, key, err := r.Chat.Connect(ctx, r.model.Provider)
 	if err != nil {
 		return "", &errModelDown{err}
+	}
+	select {
+	case r.modelTurns <- struct{}{}:
+		defer func() { <-r.modelTurns }()
+	case <-ctx.Done():
+		return "", ctx.Err()
 	}
 	effort := r.model.EffortFor(r.sys.LiveEffort)
 	timeout := 3 * time.Minute

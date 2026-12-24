@@ -12,6 +12,7 @@
   let adding = $state('');
   let error = $state('');
   let feeds = $state<LivePreview[]>([]);
+  const page = $derived(feeds.some((f) => f.page));
 
   async function check(e: SubmitEvent) {
     e.preventDefault();
@@ -60,10 +61,17 @@
   <button class="btn-outline shrink-0" disabled={checking || !address.trim()}>{checking ? 'Checking…' : 'Check'}</button>
 </form>
 {#if checking}
-  <p class="mt-2 text-xs text-muted">Looking for a feed and trying a few of its articles. This can take a minute.</p>
+  <p class="mt-2 text-xs text-muted">Looking for a feed and trying a few articles. This can take a minute.</p>
 {/if}
 {#if error}<p class="mt-2 text-sm text-danger" role="alert">{error}</p>{/if}
-{#if feeds.length > 1}
+{#if page && feeds.length === 1}
+  <p class="mt-3 text-sm text-muted">
+    <span class="font-medium text-text">No RSS or Atom feed was found.</span> Live Wire can read the page itself instead and look for what's new each time. A feed
+    works better, so if you know the site has one, enter the feed's own address.
+  </p>
+{:else if page}
+  <p class="mt-3 text-sm text-muted">The feeds found here may not be about this page, so you can also follow the page itself. Add the ones you want.</p>
+{:else if feeds.length > 1}
   <p class="mt-3 text-sm text-muted">This site has more than one feed. Add the ones you want.</p>
 {/if}
 {#each feeds as f (f.url)}
@@ -71,7 +79,7 @@
     <div class="flex items-start gap-3">
       <div class="min-w-0 flex-1">
         <div class="text-sm font-medium">{f.title}</div>
-        <div class="truncate text-xs text-muted">{f.url.replace(/^https?:\/\/(www\.)?/, '') || siteName(f.url)}</div>
+        <div class="truncate text-xs text-muted">{f.page ? 'No feed, reads the page: ' : ''}{f.url.replace(/^https?:\/\/(www\.)?/, '') || siteName(f.url)}</div>
       </div>
       {#if added(f.url)}
         <span class="flex shrink-0 items-center gap-1 py-1 text-sm text-ok"><Icon name="check" size={16} /> Added</span>

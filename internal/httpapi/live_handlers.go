@@ -163,7 +163,7 @@ func (s *Server) liveAddSource(w http.ResponseWriter, r *http.Request) {
 	if p == nil {
 		return
 	}
-	if err := s.Store.AddLiveSource(r.Context(), auth.UserFrom(r.Context()).ID, p.URL, p.SiteURL, p.Title); err != nil {
+	if err := s.Store.AddLiveSource(r.Context(), auth.UserFrom(r.Context()).ID, p.Source()); err != nil {
 		s.internalError(w, r, err)
 		return
 	}
@@ -253,7 +253,7 @@ func (s *Server) adminLiveAddSource(w http.ResponseWriter, r *http.Request) {
 	if p == nil {
 		return
 	}
-	if err := s.Store.SuggestLiveSource(r.Context(), p.URL, p.SiteURL, p.Title); err != nil {
+	if err := s.Store.SuggestLiveSource(r.Context(), p.Source()); err != nil {
 		s.internalError(w, r, err)
 		return
 	}

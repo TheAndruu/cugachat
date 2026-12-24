@@ -194,7 +194,7 @@
             <li class="flex items-center gap-2 py-2">
               <div class="min-w-0 flex-1">
                 <div class="truncate text-sm">{src.title}</div>
-                <div class="truncate text-xs text-muted">{siteName(src.site_url || src.url)}{src.checked_at ? ` · checked ${timeAgo(src.checked_at)}` : ''}</div>
+                <div class="truncate text-xs text-muted">{siteName(src.site_url || src.url)}{src.page ? ' · no feed found' : ''}{src.checked_at ? ` · checked ${timeAgo(src.checked_at)}` : ''}</div>
                 {#if src.error}<div class="text-xs text-danger">{src.error}</div>{/if}
               </div>
               <button class="icon-btn size-8" onclick={() => remove(src)} aria-label="Remove {src.title}"><Icon name="x" size={16} /></button>

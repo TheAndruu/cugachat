@@ -258,7 +258,9 @@ Then each person opens **Live Wire → Settings** to add sources and list topics
 
 Good to know:
 
-- **Sources need an RSS or Atom feed.** Enter a site's normal address and CugaChat looks for its feeds. If it finds none, search the web for the site's name and "RSS": some sites have a feed they don't mention, and you can enter its address directly.
+- **Sources with an RSS or Atom feed work best.** Enter a site's normal address and CugaChat looks for its feeds.
+- **Pages without a feed work too.** You're told when no feed was found. CugaChat then reads the page itself at each refresh, compares it with the last time, and lets the model pick out what's new. That also works for pages with no articles to link to, such as a list of closures or a changelog. To find a feed a site doesn't mention, search the web for its name and "RSS", and enter the feed's address.
+- **Pages that only work in a browser can't be used**, because there's no text to read. You're told when you try to add one.
 - **Paywalled sites can't be used**, nor can sites that block automated readers. You're told when you try to add one. If only some of a site's articles are locked, those are skipped.
 - **Sources are private.** Nobody else sees what you add, admins included: their page only shows totals.
 - **Stories are kept for a week.** To keep one, press **Ask about this**, which starts a chat about it.

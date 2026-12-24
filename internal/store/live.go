@@ -13,7 +13,7 @@ import (
 	"time"
 )
 
-// Live Wire's tables; see migrations/008_live_wire.sql.
+// Live Wire's tables; see migrations/008_live_wire.sql and 009_live_pages.sql.
 
 const (
 	// LiveRetention is how long entries and items are kept.
@@ -29,12 +29,13 @@ const (
 
 // --- sources ---
 
-// LiveSource is a feed.
+// LiveSource is a feed, or a web page that has none.
 type LiveSource struct {
 	ID           int64  `json:"id"`
 	URL          string `json:"url"`
 	SiteURL      string `json:"site_url"`
 	Title        string `json:"title"`
+	Page         bool   `json:"page"`
 	Suggested    bool   `json:"suggested"`
 	ETag         string `json:"-"`
 	LastModified string `json:"-"`
@@ -46,7 +47,7 @@ type LiveSource struct {
 	Following bool `json:"following"`
 }
 
-const liveSourceCols = `s.id, s.url, s.site_url, s.title, s.suggested, s.etag, s.last_modified, s.checked_at, s.error, s.failures, s.retry_at`
+const liveSourceCols = `s.id, s.url, s.site_url, s.title, s.page, s.suggested, s.etag, s.last_modified, s.checked_at, s.error, s.failures, s.retry_at`
 
 func (s *Store) liveSources(ctx context.Context, q string, args ...any) ([]*LiveSource, error) {
 	rows, err := s.DB.QueryContext(ctx, q, args...)
@@ -57,7 +58,7 @@ func (s *Store) liveSources(ctx context.Context, q string, args ...any) ([]*Live
 	out := []*LiveSource{}
 	for rows.Next() {
 		var l LiveSource
-		if err := rows.Scan(&l.ID, &l.URL, &l.SiteURL, &l.Title, &l.Suggested, &l.ETag, &l.LastModified, &l.CheckedAt,
+		if err := rows.Scan(&l.ID, &l.URL, &l.SiteURL, &l.Title, &l.Page, &l.Suggested, &l.ETag, &l.LastModified, &l.CheckedAt,
 			&l.Error, &l.Failures, &l.RetryAt, &l.Following); err != nil {
 			return nil, err
 		}
@@ -86,13 +87,19 @@ func (s *Store) FollowedLiveSources(ctx context.Context) ([]*LiveSource, error) 
 		SELECT 1 FROM live_subscriptions u JOIN users ON users.id = u.user_id WHERE u.source_id = s.id AND users.disabled = 0) ORDER BY s.id`)
 }
 
-// AddLiveSource adds a feed to a person's sources. The feed itself is shared
+// NewLiveSource is a source to add.
+type NewLiveSource struct {
+	URL, SiteURL, Title string
+	Page                bool
+}
+
+// AddLiveSource adds a source to a person's list. The source itself is shared
 // if someone else already has it.
-func (s *Store) AddLiveSource(ctx context.Context, userID int64, feedURL, siteURL, title string) error {
+func (s *Store) AddLiveSource(ctx context.Context, userID int64, src NewLiveSource) error {
 	// In one step, so the source is never without a follower: those are
 	// cleaned up.
 	return s.tx(ctx, func(tx *sql.Tx) error {
-		id, err := addLiveSource(ctx, tx, feedURL, siteURL, title, false)
+		id, err := addLiveSource(ctx, tx, src, false)
 		if err != nil {
 			return err
 		}
@@ -100,19 +107,19 @@ func (s *Store) AddLiveSource(ctx context.Context, userID int64, feedURL, siteUR
 	})
 }
 
-// SuggestLiveSource adds a feed to the admin's list.
-func (s *Store) SuggestLiveSource(ctx context.Context, feedURL, siteURL, title string) error {
+// SuggestLiveSource adds a source to the admin's list.
+func (s *Store) SuggestLiveSource(ctx context.Context, src NewLiveSource) error {
 	return s.tx(ctx, func(tx *sql.Tx) error {
-		_, err := addLiveSource(ctx, tx, feedURL, siteURL, title, true)
+		_, err := addLiveSource(ctx, tx, src, true)
 		return err
 	})
 }
 
-func addLiveSource(ctx context.Context, tx *sql.Tx, feedURL, siteURL, title string, suggested bool) (int64, error) {
+func addLiveSource(ctx context.Context, tx *sql.Tx, src NewLiveSource, suggested bool) (int64, error) {
 	var id int64
-	err := tx.QueryRowContext(ctx, `INSERT INTO live_sources (url, site_url, title, suggested, created_at) VALUES (?, ?, ?, ?, ?)
+	err := tx.QueryRowContext(ctx, `INSERT INTO live_sources (url, site_url, title, page, suggested, created_at) VALUES (?, ?, ?, ?, ?, ?)
 		ON CONFLICT(url) DO UPDATE SET suggested = MAX(suggested, excluded.suggested) RETURNING id`,
-		feedURL, siteURL, title, boolInt(suggested), now()).Scan(&id)
+		src.URL, src.SiteURL, src.Title, boolInt(src.Page), boolInt(suggested), now()).Scan(&id)
 	return id, err
 }
 
@@ -163,7 +170,7 @@ func (s *Store) dropUnusedLiveSources(ctx context.Context) error {
 	return err
 }
 
-// LiveCheck is the outcome of reading a feed.
+// LiveCheck is the outcome of reading a source.
 type LiveCheck struct {
 	ETag, LastModified string
 	Error              string // "" = it worked
@@ -179,7 +186,7 @@ func (s *Store) SaveLiveCheck(ctx context.Context, sourceID int64, c LiveCheck) 
 
 // --- items ---
 
-// LiveItem is one story as a feed lists it.
+// LiveItem is one story as a source lists it.
 type LiveItem struct {
 	ID          int64
 	SourceID    int64
@@ -188,37 +195,81 @@ type LiveItem struct {
 	URL         string
 	Title       string
 	Excerpt     string
+	Body        string // the whole story, if there's no article behind URL
 	ImageURL    string
 	Skipped     bool
 	Tries       int
 	PublishedAt int64
+	Undated     bool // PublishedAt is only when it was found
 }
 
 // SaveLiveItems records the items a feed lists that aren't known yet and
 // returns how many there were.
 func (s *Store) SaveLiveItems(ctx context.Context, sourceID int64, items []LiveItem) (int, error) {
 	added := 0
-	err := s.tx(ctx, func(tx *sql.Tx) error {
-		t := now()
-		for _, it := range items {
-			res, err := tx.ExecContext(ctx, `INSERT INTO live_items (source_id, key, url, title, excerpt, image_url, published_at, found_at)
-				VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(source_id, key) DO NOTHING`,
-				sourceID, it.Key, it.URL, it.Title, it.Excerpt, it.ImageURL, it.PublishedAt, t)
-			if err != nil {
-				return err
-			}
-			if n, _ := res.RowsAffected(); n > 0 {
-				added++
-			}
-			// Still listed, so keep remembering it.
-			if _, err := tx.ExecContext(ctx, `UPDATE live_seen SET seen_at = ? WHERE key = ?
-				AND user_id IN (SELECT user_id FROM live_subscriptions WHERE source_id = ?)`, t, it.Key, sourceID); err != nil {
-				return err
-			}
-		}
-		return nil
+	err := s.tx(ctx, func(tx *sql.Tx) (err error) {
+		added, err = saveLiveItems(ctx, tx, sourceID, items)
+		return err
 	})
 	return added, err
+}
+
+func saveLiveItems(ctx context.Context, tx *sql.Tx, sourceID int64, items []LiveItem) (added int, err error) {
+	t := now()
+	for _, it := range items {
+		res, err := tx.ExecContext(ctx, `INSERT INTO live_items (source_id, key, url, title, excerpt, body, image_url, published_at, undated, found_at)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(source_id, key) DO NOTHING`,
+			sourceID, it.Key, it.URL, it.Title, it.Excerpt, it.Body, it.ImageURL, it.PublishedAt, boolInt(it.Undated), t)
+		if err != nil {
+			return 0, err
+		}
+		if n, _ := res.RowsAffected(); n > 0 {
+			added++
+		}
+		// Still listed, so keep remembering it.
+		if _, err := tx.ExecContext(ctx, `UPDATE live_seen SET seen_at = ? WHERE key = ?
+			AND user_id IN (SELECT user_id FROM live_subscriptions WHERE source_id = ?)`, t, it.Key, sourceID); err != nil {
+			return 0, err
+		}
+	}
+	return added, nil
+}
+
+// LivePage is a page as it was when last read, and when that was (unix ms);
+// 0 if it hasn't been read yet.
+func (s *Store) LivePage(ctx context.Context, sourceID int64) (passages string, readAt int64, err error) {
+	err = s.DB.QueryRowContext(ctx, `SELECT passages, read_at FROM live_pages WHERE source_id = ?`, sourceID).Scan(&passages, &readAt)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", 0, nil
+	}
+	return passages, readAt, err
+}
+
+// SaveLivePage records what a page looks like now, along with what was new on
+// it, so nothing is missed or found twice. It returns how many items weren't
+// known yet.
+func (s *Store) SaveLivePage(ctx context.Context, sourceID int64, passages string, readAt int64, items []LiveItem) (added int, err error) {
+	err = s.tx(ctx, func(tx *sql.Tx) (err error) {
+		if added, err = saveLiveItems(ctx, tx, sourceID, items); err != nil {
+			return err
+		}
+		_, err = tx.ExecContext(ctx, `INSERT INTO live_pages (source_id, passages, read_at) VALUES (?, ?, ?)
+			ON CONFLICT(source_id) DO UPDATE SET passages = excluded.passages, read_at = excluded.read_at`, sourceID, passages, readAt)
+		return err
+	})
+	return added, err
+}
+
+// LiveSourceFollower picks one of the people who follow a source, to record
+// the cost of reading it for everyone.
+func (s *Store) LiveSourceFollower(ctx context.Context, sourceID int64) (int64, error) {
+	var id int64
+	err := s.DB.QueryRowContext(ctx, `SELECT u.user_id FROM live_subscriptions u JOIN users ON users.id = u.user_id
+		WHERE u.source_id = ? AND users.disabled = 0 ORDER BY u.created_at, u.user_id LIMIT 1`, sourceID).Scan(&id)
+	if errors.Is(err, sql.ErrNoRows) {
+		return 0, ErrNotFound
+	}
+	return id, err
 }
 
 // HasLiveItems reports whether any of a source's items are still stored.
@@ -232,7 +283,7 @@ func (s *Store) HasLiveItems(ctx context.Context, sourceID int64) (bool, error) 
 // dealt with, newest first.
 func (s *Store) LiveCandidates(ctx context.Context, userID int64) ([]*LiveItem, error) {
 	cutoff := time.Now().Add(-LiveRetention).UnixMilli()
-	rows, err := s.DB.QueryContext(ctx, `SELECT i.id, i.source_id, s.title, i.key, i.url, i.title, i.excerpt, i.image_url, i.tries, i.published_at
+	rows, err := s.DB.QueryContext(ctx, `SELECT i.id, i.source_id, s.title, i.key, i.url, i.title, i.excerpt, i.body, i.image_url, i.tries, i.published_at, i.undated
 		FROM live_items i JOIN live_subscriptions u ON u.source_id = i.source_id JOIN live_sources s ON s.id = i.source_id
 		WHERE u.user_id = ? AND i.skipped = 0 AND i.published_at >= ?
 			AND NOT EXISTS (SELECT 1 FROM live_seen v WHERE v.user_id = u.user_id AND v.key = i.key)
@@ -244,7 +295,7 @@ func (s *Store) LiveCandidates(ctx context.Context, userID int64) ([]*LiveItem, 
 	var out []*LiveItem
 	for rows.Next() {
 		var i LiveItem
-		if err := rows.Scan(&i.ID, &i.SourceID, &i.SourceTitle, &i.Key, &i.URL, &i.Title, &i.Excerpt, &i.ImageURL, &i.Tries, &i.PublishedAt); err != nil {
+		if err := rows.Scan(&i.ID, &i.SourceID, &i.SourceTitle, &i.Key, &i.URL, &i.Title, &i.Excerpt, &i.Body, &i.ImageURL, &i.Tries, &i.PublishedAt, &i.Undated); err != nil {
 			return nil, err
 		}
 		out = append(out, &i)
@@ -254,8 +305,8 @@ func (s *Store) LiveCandidates(ctx context.Context, userID int64) ([]*LiveItem, 
 
 // UpdateLiveItem saves what was learned by reading an item's article.
 func (s *Store) UpdateLiveItem(ctx context.Context, i *LiveItem) error {
-	_, err := s.DB.ExecContext(ctx, `UPDATE live_items SET excerpt = ?, image_url = ?, skipped = ?, tries = ? WHERE id = ?`,
-		i.Excerpt, i.ImageURL, boolInt(i.Skipped), i.Tries, i.ID)
+	_, err := s.DB.ExecContext(ctx, `UPDATE live_items SET excerpt = ?, image_url = ?, skipped = ?, tries = ?, published_at = ?, undated = ? WHERE id = ?`,
+		i.Excerpt, i.ImageURL, boolInt(i.Skipped), i.Tries, i.PublishedAt, boolInt(i.Undated), i.ID)
 	return err
 }
 

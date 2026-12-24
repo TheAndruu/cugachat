@@ -127,7 +127,7 @@ One-time setup in the fork:
 
 A refresh (`internal/livewire/livewire.go`) goes through these steps:
 
-1. **Read the feeds** that at least one active person follows, once each, however many follow them. Only what changed is downloaded (`ETag`, `Last-Modified`). A feed that fails is tried again at the next refresh, then less and less often, down to once a day.
+1. **Read the sources** that at least one active person follows, once each, however many follow them. Only what changed is downloaded (`ETag`, `Last-Modified`). Most sources are feeds; for the rest, see [Pages without a feed](#pages-without-a-feed). A source that fails is tried again at the next refresh, then less and less often, down to once a day.
 2. **Read the new articles**, also once each. Locked or unreadable ones are skipped for good; ones that didn't load are tried up to three times.
 3. **Sort each person's items** with one model call (more for very long lists): drop excluded topics and ads, and group items about the same story.
 4. **Write each story** with one model call. If several people get exactly the same items, it's written once.
@@ -136,12 +136,22 @@ A refresh (`internal/livewire/livewire.go`) goes through these steps:
 How it holds up when things go wrong:
 
 - **An item is done only when it was used, excluded or skipped** (`live_seen`). Anything a failed call was meant to handle comes back in the next refresh.
-- **The model only provides text.** Links and pictures come from the feeds and articles, and Markdown and addresses are removed from its answers, so an article can't use it to plant a link.
+- **The model only provides text.** Links and pictures come from the sources and articles, and Markdown and addresses are removed from its answers, so an article can't use it to plant a link.
 - **There's no fallback model.** If the chosen one is turned off or removed, Live Wire pauses.
 - **Refreshes never overlap**, and after downtime there's one, not one per missed time.
 - **`PruneLive` deletes** entries and pictures after a week, at every refresh and nightly. `live_seen` is kept for 30 days, or old items that a feed still lists would come back.
 
-Finding a site's feeds (`internal/livewire/probe.go`): the ones its page advertises (`<link rel="alternate">`), or else links that look like a feed, pages that list feeds, and the usual addresses, including the one used by Arc, a publishing system many newspapers and TV stations share. A few articles from each are opened to see if they can be read.
+Finding a site's feeds (`internal/livewire/probe.go`): the ones its page advertises (`<link rel="alternate">`), or else links that look like a feed, pages that list feeds, and the usual addresses, including the one used by Arc, a publishing system many newspapers and TV stations share. A few articles from each are opened to see if they can be read. If there's no feed, or only ones that seem to be about something else, the page itself is offered.
+
+### Pages without a feed
+
+A page (`internal/livewire/page.go`) is split into passages: headings, paragraphs, table rows and links. They're compared by their text with the ones stored from the last time (`live_pages`), so stories don't need links, and moving things around isn't news.
+
+- **Nothing new, no model call.** Clock times and "5 minutes ago" are ignored, and passages that left the page are remembered for a day, since many pages take turns showing things.
+- **Otherwise, one model call** for everyone who follows the page. It gets the new passages, what the page said before with the same link, and what was removed, and picks out the stories. Its cost goes to the person who has followed the page the longest.
+- **A story with a link** becomes an item like a feed's, and its article is read. Without one, the text on the page is the article (`live_items.body`).
+- **The new version is saved together with its stories.** If the model fails or the page comes back empty, the old one stays, and the next refresh finds the same changes.
+- **On the first look**, everything is new, so the model is told to pick only what's current. Linked articles that turn out to be more than a week old are skipped.
 
 To try it without a provider, add a small OpenAI-compatible server of your own as a custom provider, or see the fake model in `refresh_test.go`.
 
