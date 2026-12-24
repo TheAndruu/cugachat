@@ -3,6 +3,7 @@
   import Users from './admin/Users.svelte';
   import Models from './admin/Models.svelte';
   import WebSearch from './admin/WebSearch.svelte';
+  import LiveWire from './admin/LiveWire.svelte';
   import Speech from './admin/Speech.svelte';
   import Usage from './admin/Usage.svelte';
   import System from './admin/System.svelte';
@@ -13,6 +14,7 @@
     ['users', 'Users'],
     ['models', 'Models'],
     ['search', 'Web search'],
+    ['live', 'Live Wire'],
     ['speech', 'Speech'],
     ['usage', 'Usage'],
     ['system', 'System'],
@@ -33,6 +35,7 @@
   {#if tab === 'users'}<Users />
   {:else if tab === 'models'}<Models />
   {:else if tab === 'search'}<WebSearch />
+  {:else if tab === 'live'}<LiveWire />
   {:else if tab === 'speech'}<Speech />
   {:else if tab === 'usage'}<Usage />
   {:else if tab === 'system'}<System />

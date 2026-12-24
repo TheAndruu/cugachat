@@ -548,18 +548,20 @@ type UsageSummary struct {
 	Provider         string  `json:"provider"`
 	ProviderName     string  `json:"provider_name"` // filled in by the caller
 	ModelName        string  `json:"model_name"`
+	Live             bool    `json:"live"` // Live Wire's, rather than chats'
 	Requests         int     `json:"requests"`
 	PromptTokens     int64   `json:"prompt_tokens"`
 	CompletionTokens int64   `json:"completion_tokens"`
 	CostCents        float64 `json:"cost_cents"`
 }
 
-// UsageBetween aggregates usage per user, provider and model in [from, to) (unix ms).
+// UsageBetween aggregates usage per user, provider and model in [from, to)
+// (unix ms), with Live Wire's apart from chats'.
 func (s *Store) UsageBetween(ctx context.Context, from, to int64) ([]UsageSummary, error) {
-	rows, err := s.DB.QueryContext(ctx, `SELECT u.user_id, us.username, u.provider, u.model_name, COUNT(*), SUM(u.prompt_tokens), SUM(u.completion_tokens), SUM(u.cost_cents)
+	rows, err := s.DB.QueryContext(ctx, `SELECT u.user_id, us.username, u.provider, u.model_name, u.kind = 'live' AS live, COUNT(*), SUM(u.prompt_tokens), SUM(u.completion_tokens), SUM(u.cost_cents)
 		FROM usage u JOIN users us ON us.id = u.user_id
 		WHERE u.created_at >= ? AND u.created_at < ?
-		GROUP BY u.user_id, u.provider, u.model_name ORDER BY us.username, SUM(u.cost_cents) DESC`, from, to)
+		GROUP BY u.user_id, u.provider, u.model_name, live ORDER BY us.username, SUM(u.cost_cents) DESC`, from, to)
 	if err != nil {
 		return nil, err
 	}
@@ -567,7 +569,7 @@ func (s *Store) UsageBetween(ctx context.Context, from, to int64) ([]UsageSummar
 	out := []UsageSummary{}
 	for rows.Next() {
 		var r UsageSummary
-		if err := rows.Scan(&r.UserID, &r.Username, &r.Provider, &r.ModelName, &r.Requests, &r.PromptTokens, &r.CompletionTokens, &r.CostCents); err != nil {
+		if err := rows.Scan(&r.UserID, &r.Username, &r.Provider, &r.ModelName, &r.Live, &r.Requests, &r.PromptTokens, &r.CompletionTokens, &r.CostCents); err != nil {
 			return nil, err
 		}
 		out = append(out, r)

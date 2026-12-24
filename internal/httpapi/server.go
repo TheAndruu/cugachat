@@ -15,6 +15,7 @@ import (
 
 	"cugachat/internal/auth"
 	"cugachat/internal/chat"
+	"cugachat/internal/livewire"
 	"cugachat/internal/provider"
 	"cugachat/internal/store"
 )
@@ -23,6 +24,7 @@ type Server struct {
 	Store      *store.Store
 	Sessions   *auth.Sessions
 	Chat       *chat.Service
+	Live       *livewire.Service
 	Providers  *provider.Registry
 	Log        *slog.Logger
 	Static     fs.FS // built web app (may be nil in tests)
@@ -89,6 +91,16 @@ func (s *Server) Handler() http.Handler {
 	u("GET /api/export", s.export)
 	u("POST /api/stt/transcribe", s.transcribe)
 	u("POST /api/tts/speak", s.speak)
+	u("GET /api/live", s.liveFeed)
+	u("GET /api/live/unread", s.liveUnread)
+	u("POST /api/live/opened", s.liveOpened)
+	u("GET /api/live/entries/{id}/image", s.liveImage)
+	u("GET /api/live/settings", s.liveSettings)
+	u("POST /api/live/preview", s.livePreview)
+	u("POST /api/live/sources", s.liveAddSource)
+	u("PUT /api/live/sources/{id}", s.liveFollow)
+	u("DELETE /api/live/sources/{id}", s.liveUnfollow)
+	u("POST /api/live/excludes", s.liveChangeExcludes)
 
 	// admin
 	a := func(pattern string, h http.HandlerFunc) { mux.Handle(pattern, s.requireUser(h, true)) }
@@ -123,6 +135,10 @@ func (s *Server) Handler() http.Handler {
 	a("POST /api/admin/tts/models", s.adminTTSModels)
 	a("POST /api/admin/tts/voices", s.adminTTSVoices)
 	a("POST /api/admin/tts/test", s.adminTestTTS)
+	a("GET /api/admin/live", s.adminLive)
+	a("POST /api/admin/live/run", s.adminLiveRun)
+	a("POST /api/admin/live/sources", s.adminLiveAddSource)
+	a("DELETE /api/admin/live/sources/{id}", s.adminLiveRemoveSource)
 	a("GET /api/admin/usage", s.adminUsage)
 	a("GET /api/admin/system", s.adminSystem)
 	a("POST /api/admin/backup", s.adminBackup)

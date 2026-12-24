@@ -14,6 +14,7 @@ It's like ChatGPT or Chatbox, but:
 - **Many AI providers:** supports DeepInfra, OpenRouter, Ollama, LM Studio, llama.cpp, vLLM and other OpenAI-compatible servers (see [AI providers](#ai-providers)).
 - **Simple chat:** pick a model (with its price and abilities shown), and set how much it should "think" for models that can reason.
 - **Web search and reading links.** It can search the web and read pages you link to, through its own private search engine ([SearXNG](https://github.com/searxng/searxng)), so your searches don't go to an ad company.
+- **Live Wire, a news feed of your own.** Pick news sites, blogs and feeds, and a model sums up what's new through the day, combining coverage of the same story (see [Live Wire](#live-wire)).
 - **Attach photos, PDFs and text files.** Paste or drag them into the message box.
 - **Speech to text:** talk instead of type. A microphone button turns speech into text you can edit before sending. It works with any OpenAI-compatible speech-to-text server, including one running on your own computer, so your voice never has to leave the house (see [Speech to text](#speech-to-text)).
 - **Text to speech:** listen to replies. A speaker button under each reply reads it aloud, through any OpenAI-compatible text-to-speech server (see [Text to speech](#text-to-speech)).
@@ -61,7 +62,7 @@ Why HTTPS? Browsers only allow some features, like installing a site as an app o
 - **searxng** is the private search engine it uses for web search.
 - **caddy** (optional) adds HTTPS.
 
-All three run as Docker containers on one always-on machine. The only things that leave your network are requests to online AI providers, web searches, pages you ask it to read, and voice recordings or the replies you listen to if you use online speech services.
+All three run as Docker containers on one always-on machine. The only things that leave your network are requests to online AI providers, web searches, pages you ask it to read, the news sources people follow in Live Wire, and voice recordings or the replies you listen to if you use online speech services.
 
 ## What you need
 
@@ -240,6 +241,30 @@ Good to know:
 - **llama.cpp:** start `llama-server` with `--host 0.0.0.0`, the context window (`-c 16384`), and `--jinja` for web search tools. `--api-key` adds a password.
 - If a server is turned off, its models stay in the list, and chats that use them say it can't be reached.
 
+## Live Wire
+
+Live Wire is a news feed for each person, in the menu on the left. Everyone picks their own sources, and a model reads them every few hours and writes a short summary of what's new, with a picture and links to the full articles. When several sources cover the same story, they become one entry.
+
+It's off until an admin sets it up under **Admin → Live Wire**:
+
+- **Model** and **thinking level:** pick one of the models you've turned on. A small, cheap one is a good start.
+- **Refresh every:** 2 hours unless you change it.
+- **Quiet hours:** nothing is refreshed from midnight to 6 AM unless you change it. This uses the server's time zone (`TZ` in `.env`).
+- **New items per source:** the most each refresh takes from one source, 20 at first.
+- **Suggested sources:** a list everyone can pick from.
+- **Run now** starts a refresh right away.
+
+Then each person opens **Live Wire → Settings** to add sources and list topics to leave out, such as *crime* or *celebrity gossip*.
+
+Good to know:
+
+- **Sources need an RSS or Atom feed.** Enter a site's normal address and CugaChat looks for its feeds. If it finds none, search the web for the site's name and "RSS": some sites have a feed they don't mention, and you can enter its address directly.
+- **Paywalled sites can't be used**, nor can sites that block automated readers. You're told when you try to add one. If only some of a site's articles are locked, those are skipped.
+- **Sources are private.** Nobody else sees what you add, admins included: their page only shows totals.
+- **Stories are kept for a week.** To keep one, press **Ask about this**, which starts a chat about it.
+- **Summaries can contain mistakes**, like anything a model writes. The links lead to the original articles.
+- **It uses your AI provider.** The cost is listed separately under **Admin → Usage**.
+
 ## Speech to text
 
 Turn on the microphone button under **Admin → Speech**. CugaChat doesn't do the transcribing itself: it sends the recording to a speech-to-text server you choose. Any server with an OpenAI-compatible transcription API works:
@@ -310,6 +335,7 @@ On a Mac or Windows, run `./update.sh` yourself from time to time (no `sudo`). T
 ## Backups
 
 - The database is backed up every night, and the last 14 days are kept. An admin can also press **Admin → System → Back up now**.
+- Live Wire's pictures aren't backed up. They're only kept for a week anyway.
 - Backups stay on the same machine, so copy the `cugachat_cugachat-data` Docker volume somewhere else now and then, e.g. a NAS or USB drive.
 - Each person can export their own chats from **Settings**.
 - Keep a copy of the encryption key that protects your API keys, too: `docker compose cp cugachat:/keys/cugachat_secret .`. Without it, you'd just need to re-enter them.

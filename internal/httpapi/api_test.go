@@ -24,6 +24,7 @@ import (
 
 	"cugachat/internal/auth"
 	"cugachat/internal/chat"
+	"cugachat/internal/livewire"
 	"cugachat/internal/provider"
 	"cugachat/internal/secrets"
 	"cugachat/internal/store"
@@ -122,6 +123,7 @@ type harness struct {
 	other *fakeProvider
 	token string
 	chat  *chat.Service
+	live  *livewire.Service
 }
 
 func newHarness(t *testing.T) *harness {
@@ -148,8 +150,9 @@ func newHarness(t *testing.T) *harness {
 		Providers: providers, Log: log, Version: "test",
 		UploadsDir: filepath.Join(dir, "uploads"), BackupsDir: filepath.Join(dir, "backups"), DBPath: filepath.Join(dir, "t.db"),
 	}
+	s.Live = &livewire.Service{Store: st, Chat: s.Chat, Fetcher: fetch.NewInsecureForTests(), ImagesDir: filepath.Join(dir, "live-images"), Log: log}
 	s.SetSetupToken("setup-token")
-	h := &harness{t: t, srv: httptest.NewServer(s.Handler()), fake: fake, other: other, chat: s.Chat}
+	h := &harness{t: t, srv: httptest.NewServer(s.Handler()), fake: fake, other: other, chat: s.Chat, live: s.Live}
 	t.Cleanup(h.srv.Close)
 	return h
 }

@@ -61,6 +61,10 @@ class AppState {
   config = $state<Config | null>(null);
   booted = $state(false);
   sidebarOpen = $state(false);
+  /** Live Wire stories added since the user last opened it. */
+  liveUnread = $state(0);
+  /** Text for the next new chat's message box. */
+  draft = $state('');
   toasts = $state<Toast[]>([]);
   private toastId = 0;
 
@@ -82,6 +86,11 @@ class AppState {
     if (screen.orientation) screen.orientation.addEventListener('change', closeDrawer);
     else window.addEventListener('orientationchange', closeDrawer);
     unstickPageScroll();
+    // Stories arrive every hour or two at most, so checking now and then
+    // while the app is in view is enough.
+    const checkLive = () => document.visibilityState === 'visible' && this.refreshLive();
+    document.addEventListener('visibilitychange', checkLive);
+    setInterval(checkLive, 5 * 60_000);
     setAuthHandlers(
       () => {
         this.user = null;
@@ -121,11 +130,12 @@ class AppState {
   }
 
   async loadBootstrap() {
-    const b = await api.get<{ user: User; models: UserModel[]; folders: Folder[]; config: Config }>('/api/bootstrap');
+    const b = await api.get<{ user: User; models: UserModel[]; folders: Folder[]; live_unread: number; config: Config }>('/api/bootstrap');
     this.user = b.user;
     this.models = b.models;
     this.folders = b.folders;
     this.config = b.config;
+    this.liveUnread = b.live_unread;
     applyTheme(b.user.settings.theme);
   }
 
@@ -145,6 +155,8 @@ class AppState {
     this.conversations = [];
     this.folders = [];
     this.changedChats.clear();
+    this.liveUnread = 0;
+    this.draft = '';
     router.go('/login', { replace: true });
   }
 
@@ -154,6 +166,15 @@ class AppState {
 
   async refreshFolders() {
     this.folders = await api.get<Folder[]>('/api/folders');
+  }
+
+  async refreshLive() {
+    if (!this.user || !this.config?.live_enabled) return;
+    try {
+      this.liveUnread = (await api.get<{ unread: number }>('/api/live/unread')).unread;
+    } catch {
+      // Just a number in the menu: try again next time.
+    }
   }
 
   upsertConversation(c: Conversation) {

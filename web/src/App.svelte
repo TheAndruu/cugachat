@@ -8,6 +8,7 @@
   import Settings from './routes/Settings.svelte';
   import Trash from './routes/Trash.svelte';
   import Folders from './routes/Folders.svelte';
+  import Live from './routes/Live.svelte';
   import Admin from './routes/Admin.svelte';
   import { app } from './lib/app.svelte';
   import { link, router } from './lib/router.svelte';
@@ -52,6 +53,8 @@
         <Chat id={r.name === 'chat' ? r.id : undefined} folderId={r.name === 'folder' ? r.id : undefined} />
       {:else if r.name === 'folders'}
         <Folders />
+      {:else if r.name === 'live'}
+        <Live />
       {:else if r.name === 'settings'}
         <Settings />
       {:else if r.name === 'trash'}

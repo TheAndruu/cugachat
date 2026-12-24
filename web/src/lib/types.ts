@@ -129,6 +129,93 @@ export interface Config {
   stt_enabled?: boolean;
   stt_max_seconds?: number;
   tts_enabled?: boolean;
+  live_enabled?: boolean;
+}
+
+// --- Live Wire ---
+
+export interface LiveStatus {
+  enabled: boolean;
+  running: boolean;
+  /** 0 while it's off or paused. */
+  next_run: number;
+  /** Why it's paused, or "". */
+  paused: string;
+}
+
+export interface LiveLink {
+  source: string;
+  title: string;
+  url: string;
+}
+
+export interface LiveEntry {
+  id: number;
+  title: string;
+  summary: string;
+  /** Suggestions for the exclude list. */
+  topics: string[];
+  has_image: boolean;
+  published_at: number;
+  created_at: number;
+  links: LiveLink[];
+}
+
+export interface LiveFeed {
+  entries: LiveEntry[];
+  more: boolean;
+  /** How many sources the user follows. */
+  following: number;
+  status: LiveStatus;
+}
+
+export interface LiveSource {
+  id: number;
+  url: string;
+  site_url: string;
+  title: string;
+  /** On the admin's list, rather than added by the user. */
+  suggested: boolean;
+  following: boolean;
+  checked_at: number;
+  /** Why the last check failed, or "". */
+  error: string;
+  retry_at: number;
+}
+
+export interface LiveSettings {
+  sources: LiveSource[];
+  excludes: string[];
+  status: LiveStatus;
+}
+
+/** A feed found at an address, checked and ready to add. */
+export interface LivePreview {
+  url: string;
+  site_url: string;
+  title: string;
+  items: { title: string; published_at: number }[];
+  /** Some of its articles couldn't be read. */
+  mixed: boolean;
+}
+
+export interface LiveRun {
+  id: number;
+  manual: boolean;
+  started_at: number;
+  /** 0 while it's running. */
+  finished_at: number;
+  sources: number;
+  failed: number;
+  items: number;
+  entries: number;
+  error: string;
+}
+
+export interface AdminLive {
+  status: LiveStatus;
+  sources: LiveSource[];
+  runs: LiveRun[];
 }
 
 export interface SearchHit {
@@ -207,6 +294,14 @@ export interface SystemSettings {
   tts_model: string;
   tts_voice: string;
   tts_speed: number;
+  live_enabled: boolean;
+  live_model_id: number;
+  live_reasoning_effort: ReasoningEffort;
+  live_interval_minutes: number;
+  /** Hours of the day, in the server's time zone; the same = none. */
+  live_quiet_start: number;
+  live_quiet_end: number;
+  live_item_cap: number;
 }
 
 export interface SpeechKeyStatus {
@@ -227,6 +322,8 @@ export interface UsageRow {
   prompt_tokens: number;
   completion_tokens: number;
   cost_cents: number;
+  /** Live Wire's, rather than chats'. */
+  live: boolean;
 }
 
 export interface EngineStats {

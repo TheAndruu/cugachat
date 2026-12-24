@@ -1,0 +1,100 @@
+package livewire
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"net/http"
+	"regexp"
+	"strings"
+
+	"codeberg.org/readeck/go-readability/v2"
+
+	"cugachat/internal/textextract"
+	"cugachat/internal/tools/fetch"
+)
+
+const (
+	// maxArticleChars is as much of an article as is kept.
+	maxArticleChars = 12_000
+	// minArticleChars is the least text worth summarizing.
+	minArticleChars = 250
+)
+
+var (
+	// errLocked means the site won't let us read the article: it needs a
+	// subscription, or the site turns automated readers away. Sites rarely
+	// say which.
+	errLocked = errors.New("needs a subscription or blocks automated readers")
+	// errNoText means there is no article to read, e.g. a video page.
+	errNoText = errors.New("has no readable text")
+	// errGone means the page doesn't exist.
+	errGone = errors.New("page not found")
+)
+
+// permanent reports whether trying again later won't help.
+func permanent(err error) bool {
+	return errors.Is(err, errLocked) || errors.Is(err, errNoText) || errors.Is(err, errGone) || errors.Is(err, fetch.ErrBlocked)
+}
+
+type article struct {
+	Text     string
+	ImageURL string
+}
+
+// lockedRe matches what publishers put in a page to tell search engines that
+// the article is for subscribers.
+var lockedRe = regexp.MustCompile(`(?i)"isAccessibleForFree"\s*:\s*"?false|<meta[^>]+content_tier["'][^>]+content=["']locked|<meta[^>]+content=["']locked["'][^>]+content_tier`)
+
+// statusErr sorts HTTP errors into the kinds above; others are temporary.
+func statusErr(err error) error {
+	var se *fetch.StatusError
+	if errors.As(err, &se) {
+		switch se.Code {
+		case http.StatusUnauthorized, http.StatusPaymentRequired, http.StatusForbidden, http.StatusUnavailableForLegalReasons:
+			return errLocked
+		case http.StatusNotFound, http.StatusGone:
+			return errGone
+		}
+	}
+	return err
+}
+
+// readArticle downloads an article and finds its text and main picture.
+func readArticle(ctx context.Context, f *fetch.Fetcher, rawURL string) (*article, error) {
+	resp, err := f.Get(ctx, rawURL, nil, fetch.MaxBodyBytes)
+	if err != nil {
+		return nil, statusErr(err)
+	}
+	a := &article{}
+	switch {
+	case resp.Type == "text/html" || resp.Type == "application/xhtml+xml":
+		if lockedRe.Match(resp.Body) {
+			return nil, errLocked
+		}
+		doc, err := readability.FromReader(bytes.NewReader(resp.Body), resp.URL)
+		if err != nil {
+			return nil, errNoText
+		}
+		a.ImageURL = resolve(resp.URL, doc.ImageURL())
+		var b strings.Builder
+		if doc.Node != nil && doc.RenderText(&b) == nil {
+			a.Text = cleanSpace(b.String())
+		}
+	case resp.Type == "application/pdf":
+		if a.Text, err = textextract.PDF(resp.Body); err != nil {
+			return nil, errNoText
+		}
+	case resp.Type == "text/plain" || resp.Type == "text/markdown":
+		if a.Text, err = textextract.PlainText(resp.Body); err != nil {
+			return nil, errNoText
+		}
+	default:
+		return nil, errNoText
+	}
+	a.Text = shorten(a.Text, maxArticleChars)
+	if len(a.Text) < minArticleChars {
+		return a, errNoText
+	}
+	return a, nil
+}

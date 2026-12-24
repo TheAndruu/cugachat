@@ -16,7 +16,7 @@ Only the latest `:stable` release gets security fixes. Installs with nightly upd
 ## What's in scope
 
 - The CugaChat app: accounts, sessions, chats, uploads, API keys stored on the server.
-- Web search and link reading, including reaching private addresses through them (SSRF).
+- Web search, link reading and Live Wire, including reaching private addresses through them (SSRF).
 - The published images (`cugachat`, `cugachat-searxng`, `cugachat-caddy`) and the deploy files: `compose.yml`, `update.sh` and the installer.
 
 Out of scope:

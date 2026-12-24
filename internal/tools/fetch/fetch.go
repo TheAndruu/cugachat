@@ -149,8 +149,23 @@ type Page struct {
 	Content string // markdown or plain text
 }
 
-// Fetch downloads rawURL and returns readable text.
-func (f *Fetcher) Fetch(ctx context.Context, rawURL string) (*Page, error) {
+// StatusError is an HTTP error from the site.
+type StatusError struct{ Code int }
+
+func (e *StatusError) Error() string { return fmt.Sprintf("fetch failed: HTTP %d", e.Code) }
+
+// Response is a downloaded page, feed or image.
+type Response struct {
+	URL    *url.URL // after redirects
+	Status int      // 2xx, or 304 for a conditional request
+	Header http.Header
+	Type   string // media type, without parameters
+	Body   []byte
+}
+
+// Get downloads rawURL as is, up to maxBytes. header is added to the request
+// and may replace the default Accept. An HTTP error is a *StatusError.
+func (f *Fetcher) Get(ctx context.Context, rawURL string, header http.Header, maxBytes int) (*Response, error) {
 	u, err := url.Parse(strings.TrimSpace(rawURL))
 	if err != nil {
 		return nil, fmt.Errorf("invalid URL: %w", err)
@@ -167,6 +182,9 @@ func (f *Fetcher) Fetch(ctx context.Context, rawURL string) (*Page, error) {
 	// A generic UA: no identifying details about the deployment or its users.
 	req.Header.Set("User-Agent", "Mozilla/5.0 (compatible; CugaChat/1.0)")
 	req.Header.Set("Accept", "text/html,application/xhtml+xml,text/plain,application/pdf;q=0.9,*/*;q=0.5")
+	for k, v := range header {
+		req.Header[k] = v
+	}
 	resp, err := f.client.Do(req)
 	if err != nil {
 		if errors.Is(err, ErrBlocked) {
@@ -176,21 +194,30 @@ func (f *Fetcher) Fetch(ctx context.Context, rawURL string) (*Page, error) {
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode >= 400 {
-		return nil, fmt.Errorf("fetch failed: HTTP %d", resp.StatusCode)
+		return nil, &StatusError{resp.StatusCode}
 	}
-	body, err := io.ReadAll(io.LimitReader(resp.Body, MaxBodyBytes+1))
+	body, err := io.ReadAll(io.LimitReader(resp.Body, int64(maxBytes)+1))
 	if err != nil {
 		return nil, fmt.Errorf("fetch failed: %w", err)
 	}
-	if len(body) > MaxBodyBytes {
-		return nil, fmt.Errorf("page is larger than %d MB", MaxBodyBytes>>20)
+	if len(body) > maxBytes {
+		return nil, fmt.Errorf("page is larger than %d MB", maxBytes>>20)
 	}
-	final := resp.Request.URL
 	ct, _, _ := mime.ParseMediaType(resp.Header.Get("Content-Type"))
 	if ct == "" {
 		ct = http.DetectContentType(body)
 		ct, _, _ = mime.ParseMediaType(ct)
 	}
+	return &Response{URL: resp.Request.URL, Status: resp.StatusCode, Header: resp.Header, Type: ct, Body: body}, nil
+}
+
+// Fetch downloads rawURL and returns readable text.
+func (f *Fetcher) Fetch(ctx context.Context, rawURL string) (*Page, error) {
+	resp, err := f.Get(ctx, rawURL, nil, MaxBodyBytes)
+	if err != nil {
+		return nil, err
+	}
+	final, ct, body := resp.URL, resp.Type, resp.Body
 	page := &Page{URL: final.String()}
 	switch {
 	case ct == "text/html" || ct == "application/xhtml+xml":

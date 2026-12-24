@@ -52,9 +52,9 @@
         <span class="text-sm tabular-nums"><span class="text-muted">{fmt(u.tokens)} tokens ·</span> {dollars(u.cost)}</span>
       </div>
       <ul class="divide-y divide-line">
-        {#each u.rows as r (r.provider + ' ' + r.model_name)}
+        {#each u.rows as r (r.provider + ' ' + r.model_name + ' ' + r.live)}
           <li class="flex items-center gap-2 px-4 py-2 text-sm">
-            <span class="min-w-0 flex-1 truncate">{r.model_name.split('/').pop()}{#if multiProvider}<span class="text-xs text-muted"> · {r.provider_name || r.provider}</span>{/if}</span>
+            <span class="min-w-0 flex-1 truncate">{#if r.live}Live Wire<span class="text-xs text-muted">{' · ' + r.model_name.split('/').pop()}</span>{:else}{r.model_name.split('/').pop()}{/if}{#if multiProvider}<span class="text-xs text-muted">{' · ' + (r.provider_name || r.provider)}</span>{/if}</span>
             <span class="text-xs text-muted tabular-nums">{r.requests} req · {fmt(r.prompt_tokens)} in · {fmt(r.completion_tokens)} out</span>
             <span class="w-16 text-right tabular-nums">{dollars(r.cost_cents)}</span>
           </li>

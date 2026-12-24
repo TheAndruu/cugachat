@@ -36,7 +36,22 @@ type SystemSettings struct {
 	TTSModel   string  `json:"tts_model"`
 	TTSVoice   string  `json:"tts_voice"`
 	TTSSpeed   float64 `json:"tts_speed"` // 1 is normal
+
+	// Live Wire: everyone's news feeds, refreshed together (see internal/livewire).
+	LiveEnabled         bool   `json:"live_enabled"`
+	LiveModelID         int64  `json:"live_model_id"`         // 0 = not picked, so it can't run
+	LiveEffort          string `json:"live_reasoning_effort"` // see Model.EffortFor
+	LiveIntervalMinutes int    `json:"live_interval_minutes"`
+	// No refreshes from LiveQuietStart to LiveQuietEnd (hours of the day in
+	// the server's time zone). The same hour twice means no quiet hours.
+	LiveQuietStart int `json:"live_quiet_start"`
+	LiveQuietEnd   int `json:"live_quiet_end"`
+	// LiveItemCap is how many new items to take from a source per refresh.
+	LiveItemCap int `json:"live_item_cap"`
 }
+
+// LiveIntervals are the choices for LiveIntervalMinutes.
+var LiveIntervals = []int{30, 60, 120, 180, 360, 720, 1440}
 
 // STTReady reports whether speech to text is on and fully set up.
 func (st SystemSettings) STTReady() bool {
@@ -59,6 +74,12 @@ func DefaultSystemSettings() SystemSettings {
 		FetchEnabled:     true,
 		STTMaxSeconds:    120,
 		TTSSpeed:         1,
+
+		LiveIntervalMinutes: 120,
+		// Clear of the nightly backup (3:00) and updates (4:30 to 5:00).
+		LiveQuietStart: 0,
+		LiveQuietEnd:   6,
+		LiveItemCap:    20,
 	}
 }
 

@@ -15,6 +15,7 @@
 
   const activeId = $derived(router.route.name === 'chat' ? router.route.id : undefined);
   const onFolders = $derived(router.route.name === 'folders' || router.route.name === 'folder');
+  const onLive = $derived(router.route.name === 'live');
   const pinned = $derived(app.conversations.filter((c) => c.pinned));
   const unfiled = $derived(app.conversations.filter((c) => !c.pinned && c.folder_id === null));
   // Only the most recent loose chats are listed, to keep the list short;
@@ -106,6 +107,22 @@
             </button>
           {/each}
         {:else}
+          {#if app.config?.live_enabled}
+            <a
+              href="/live"
+              use:link
+              onclick={close}
+              class="mt-1 flex items-center gap-3 rounded-lg px-3 py-2 text-sm {onLive ? 'bg-surface-3' : 'hover:bg-surface-2'}"
+            >
+              <Icon name="zap" size={18} class="text-muted" />
+              <span class="flex-1">Live Wire</span>
+              {#if app.liveUnread}
+                <span class="badge rounded-full bg-accent text-accent-fg tabular-nums" aria-label="{app.liveUnread} new">
+                  {app.liveUnread > 99 ? '99+' : app.liveUnread}
+                </span>
+              {/if}
+            </a>
+          {/if}
           <a
             href="/folders"
             use:link

@@ -7,6 +7,7 @@ export type Route =
   | { name: 'password' }
   | { name: 'settings' }
   | { name: 'trash' }
+  | { name: 'live' }
   | { name: 'folders' }
   | { name: 'folder'; id: number }
   | { name: 'admin'; tab: string }
@@ -22,6 +23,7 @@ export function parse(path: string): Route {
   if (p === '/password') return { name: 'password' };
   if (p === '/settings') return { name: 'settings' };
   if (p === '/trash') return { name: 'trash' };
+  if (p === '/live') return { name: 'live' };
   if (p === '/folders') return { name: 'folders' };
   m = p.match(/^\/folders\/(\d+)$/);
   if (m) return { name: 'folder', id: Number(m[1]) };

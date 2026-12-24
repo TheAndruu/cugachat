@@ -146,9 +146,10 @@ func (s *Store) DeleteCustomProvider(ctx context.Context, id string) error {
 	})
 }
 
-// forgetMissingModels resets the default and title models if they were deleted.
+// forgetMissingModels resets the default, title and Live Wire models if they
+// were deleted.
 func forgetMissingModels(ctx context.Context, tx *sql.Tx) error {
-	for _, key := range []string{"$.default_model_id", "$.title_model_id"} {
+	for _, key := range []string{"$.default_model_id", "$.title_model_id", "$.live_model_id"} {
 		if _, err := tx.ExecContext(ctx, `UPDATE settings SET value = json_set(value, ?, 0) WHERE key = 'system'
 			AND COALESCE(json_extract(value, ?), 0) NOT IN (SELECT 0 UNION ALL SELECT id FROM models)`, key, key); err != nil {
 			return err

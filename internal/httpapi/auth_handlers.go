@@ -246,10 +246,18 @@ func (s *Server) bootstrap(w http.ResponseWriter, r *http.Request) {
 		s.internalError(w, r, err)
 		return
 	}
+	unread := 0
+	if sys.LiveEnabled {
+		if unread, err = s.Store.LiveUnread(r.Context(), u.ID); err != nil {
+			s.internalError(w, r, err)
+			return
+		}
+	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"user":    u,
-		"models":  models,
-		"folders": folders,
+		"user":        u,
+		"models":      models,
+		"folders":     folders,
+		"live_unread": unread,
 		"config": map[string]any{
 			"web_search_enabled": sys.WebSearchEnabled,
 			"fetch_enabled":      sys.FetchEnabled,
@@ -258,6 +266,7 @@ func (s *Server) bootstrap(w http.ResponseWriter, r *http.Request) {
 			"stt_enabled":        sys.STTReady(),
 			"stt_max_seconds":    sys.STTMaxSeconds,
 			"tts_enabled":        sys.TTSReady(),
+			"live_enabled":       sys.LiveEnabled,
 			"version":            s.Version,
 		},
 	})

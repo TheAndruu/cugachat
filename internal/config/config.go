@@ -14,7 +14,7 @@ import (
 
 type Config struct {
 	Addr      string // listen address, e.g. ":8080"
-	DataDir   string // holds cugachat.db, uploads/, backups/
+	DataDir   string // holds cugachat.db, uploads/, backups/, live-images/
 	SecretKey string // master secret for encrypting provider API keys
 	// SecretKeyCreated is set when the key file didn't exist and a new key
 	// was written to it on this start.
@@ -30,6 +30,10 @@ type Config struct {
 func (c Config) DBPath() string     { return filepath.Join(c.DataDir, "cugachat.db") }
 func (c Config) UploadsDir() string { return filepath.Join(c.DataDir, "uploads") }
 func (c Config) BackupsDir() string { return filepath.Join(c.DataDir, "backups") }
+
+// LiveImagesDir holds Live Wire's pictures. They last a week and are apart
+// from the uploads, so backups of those don't include them.
+func (c Config) LiveImagesDir() string { return filepath.Join(c.DataDir, "live-images") }
 
 func env(key, def string) string {
 	if v, ok := os.LookupEnv(key); ok && v != "" {

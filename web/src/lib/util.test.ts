@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { fileName, isIOS, priceLabel } from './util';
+import { fileName, isIOS, priceLabel, siteName, soon, timeAgo } from './util';
 
 describe('isIOS', () => {
   const mac = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15';
@@ -36,5 +36,29 @@ describe('fileName', () => {
   it('falls back when nothing is left', () => {
     expect(fileName(' ?? ')).toBe('Reply');
     expect(fileName('')).toBe('Reply');
+  });
+});
+
+describe('timeAgo and soon', () => {
+  const now = new Date(2026, 11, 24, 22, 30).getTime();
+  const min = 60_000;
+  it('says how long ago', () => {
+    expect(timeAgo(now + 5 * min, now)).toBe('just now');
+    expect(timeAgo(now - 59 * min, now)).toBe('59 min ago');
+    expect(timeAgo(now - 60 * min, now)).toBe('1 hour ago');
+    expect(timeAgo(now - 23 * 60 * min, now)).toBe('23 hours ago');
+    expect(timeAgo(now - 50 * 60 * min, now)).toBe('2 days ago');
+  });
+  it('names the day when it is not today', () => {
+    expect(soon(now + 30 * min, now)).toMatch(/^at 11:00/);
+    expect(soon(new Date(2026, 11, 25, 6).getTime(), now)).toMatch(/^tomorrow at 6:00/);
+    expect(soon(new Date(2026, 11, 26, 6).getTime(), now)).toMatch(/^Saturday at 6:00/);
+  });
+});
+
+describe('siteName', () => {
+  it('is the host without www, or nothing', () => {
+    expect(siteName('https://www.nypost.com/feed/')).toBe('nypost.com');
+    expect(siteName('not a url')).toBe('');
   });
 });

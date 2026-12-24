@@ -405,6 +405,11 @@ func (s *Service) addStep(g *Generation, ts *turnState, step store.ToolStep) {
 	g.emit(Event{Type: "tool", Data: steps})
 }
 
+// RecordUsage saves what a model call outside a chat used, and what it cost.
+func (s *Service) RecordUsage(userID int64, m *store.Model, kind string, u provider.Usage) {
+	s.recordUsage(userID, nil, m, kind, u)
+}
+
 func (s *Service) recordUsage(userID int64, msgID *string, m *store.Model, kind string, u provider.Usage) {
 	if u.PromptTokens == 0 && u.CompletionTokens == 0 {
 		return
@@ -573,7 +578,7 @@ func toolDefs(fetchEnabled bool) []provider.Tool {
 	return tools
 }
 
-func (s *Service) runTool(ctx context.Context, sys store.SystemSettings, gate *fetchGate, call provider.ToolCall) (store.ToolStep, string) {
+func (s *Service) runTool(ctx context.Context, sys store.SystemSettings, gate *fetch.Gate, call provider.ToolCall) (store.ToolStep, string) {
 	var args struct {
 		Query string `json:"query"`
 		URL   string `json:"url"`
@@ -611,9 +616,9 @@ func (s *Service) runSearch(ctx context.Context, sys store.SystemSettings, q str
 }
 
 // runFetch reads a page once gate allows it; the page is nil if that failed.
-func (s *Service) runFetch(ctx context.Context, gate *fetchGate, u string) (store.ToolStep, *fetch.Page) {
+func (s *Service) runFetch(ctx context.Context, gate *fetch.Gate, u string) (store.ToolStep, *fetch.Page) {
 	step := store.ToolStep{Tool: "fetch_url", Input: u}
-	leave, err := gate.enter(ctx, u)
+	leave, err := gate.Enter(ctx, u)
 	if err != nil {
 		step.Error = err.Error()
 		return step, nil
