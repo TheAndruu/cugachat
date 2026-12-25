@@ -73,6 +73,33 @@ func TestParseAtomAndRDF(t *testing.T) {
 	}
 }
 
+// Links are relative to the closest xml:base, itself relative to the one around it.
+func TestXMLBase(t *testing.T) {
+	for body, want := range map[string]string{
+		`<feed xmlns="http://www.w3.org/2005/Atom" xml:base="https://other.com/blog/"><link href="."/><entry><title>x</title><link href="post1"/></entry></feed>`:   "https://other.com/blog/ https://other.com/blog/post1",
+		`<feed xml:base="https://other.com/blog/"><link href="."/><entry xml:base="2026/"><title>x</title><link href="post1"/></entry></feed>`:                      "https://other.com/blog/ https://other.com/blog/2026/post1",
+		`<feed xml:base="/blog/"><link href="."/><entry><title>x</title><link xml:base="old/" href="post1"/></entry></feed>`:                                        "https://example.com/blog/ https://example.com/blog/old/post1",
+		`<feed xml:base="https://other.com/blog/"><link href="/"/><entry><title>x</title><link href="https://third.com/post1"/></entry></feed>`:                     "https://other.com/ https://third.com/post1",
+		`<feed xml:base="urn:x"><link href="/"/><entry><title>x</title><link href="post1"/></entry></feed>`:                                                         "https://example.com/ https://example.com/feeds/post1",
+		`<rss version="2.0" xml:base="https://other.com/"><channel xml:base="blog/"><link>./</link><item><title>x</title><link>post1</link></item></channel></rss>`: "https://other.com/blog/ https://other.com/blog/post1",
+		`<rss version="2.0"><channel><link>/</link><item xml:base="https://other.com/"><title>x</title><guid>https://third.com/1</guid></item></channel></rss>`:     "https://example.com/ https://third.com/1",
+	} {
+		f := parse(t, body)
+		if len(f.Items) != 1 || f.SiteURL+" "+f.Items[0].URL != want {
+			t.Errorf("%s:\n got %+v\nwant %s", body, f, want)
+		}
+	}
+}
+
+func TestPrefixedFeeds(t *testing.T) {
+	f := parse(t, `<?xml version="1.0"?><atom:feed xmlns:atom="http://www.w3.org/2005/Atom"><atom:title>T</atom:title><atom:link href="/blog"/>
+<atom:entry><atom:title>Hello</atom:title><atom:link href="/hello"/><atom:updated>2026-12-24T10:00:00Z</atom:updated><atom:summary>Text</atom:summary></atom:entry></atom:feed>`)
+	if f.Title != "T" || f.SiteURL != "https://example.com/blog" || len(f.Items) != 1 || f.Items[0].URL != "https://example.com/hello" ||
+		f.Items[0].Text != "Text" || f.Items[0].Published.IsZero() {
+		t.Errorf("%+v", f)
+	}
+}
+
 func TestParseBrokenFeeds(t *testing.T) {
 	// Cut off mid-item, with an undeclared prefix, an unknown entity and a bare ampersand.
 	f := parse(t, `<rss><channel><title>T</title><item><title>Q&A &nbsp;today</title><link>https://example.com/1</link><media:thumbnail url="https://example.com/t.jpg"/></item><item><title>Cut o`)
@@ -146,13 +173,32 @@ func TestFeedCharsets(t *testing.T) {
 func TestParseDate(t *testing.T) {
 	want := time.Date(2026, 12, 24, 14, 5, 0, 0, time.UTC)
 	for _, s := range []string{"Thu, 24 Dec 2026 14:05:00 GMT", "Thu, 24 Dec 2026 09:05:00 EST", "Wed, 24 Dec 2026 14:05:00 +0000", "24 Dec 2026 14:05 +0000",
-		"2026-12-24T14:05:00Z", "2026-12-24T09:05:00-05:00", "2026-12-24T14:05:00.000Z", "2026-12-24T14:05:00+0000", "Thursday, 24 December 2026 14:05:00 UTC", "2026-12-24 14:05:00"} {
+		"2026-12-24T14:05:00Z", "2026-12-24T09:05:00-05:00", "2026-12-24T14:05:00.000Z", "2026-12-24T14:05:00+0000", "Thursday, 24 December 2026 14:05:00 UTC", "2026-12-24 14:05:00",
+		"Thu, 24 Dec 2026 14:05:00 +00:00", "Thu, 24 Dec 2026 09:05:00 -05:00", "Thu, 24 Dec 2026 14:05:00 Z", "Thu, 24 Dec 2026 14:05:00Z", "Thu, 24 Dec 2026 14:05:00 +0000 (UTC)",
+		"Fri, 25 Dec 2026 00:05:00 AEST", "Thu, 24 Dec 2026 19:35:00 IST", "Thu, 24 Dec 2026 14:05:00 XYZ", "Thu, 24 December 2026 14:05 GMT", "Thu, 24 Dec 26 14:05:00 GMT",
+		"Thursday, 24-Dec-26 14:05:00 GMT", "Dec 24, 2026 14:05", "December 24, 2026 2:05 PM", "Thu, Dec. 24, 2026 9:05 a.m. EST", "24 Dec 2026 02:05:00 PM +0000", "2026-12-24 09:05:00-05:00",
+		"2026-12-24T14:05:00", "Thu Dec 24 2026 15:05:00 GMT+0100 (Central European Standard Time)", "Mar, 24 Dec 2026 14:05:00 GMT"} {
 		if got := parseDate(s); !got.Equal(want) {
 			t.Errorf("%q = %v", s, got)
 		}
 	}
-	if !parseDate("yesterday").IsZero() {
-		t.Error("nonsense date parsed")
+	for s, want := range map[string]time.Time{
+		"Wed, 2 Sept 2026 10:00:00 GMT": time.Date(2026, 9, 2, 10, 0, 0, 0, time.UTC),
+		"Sept. 2, 2026":                 time.Date(2026, 9, 2, 0, 0, 0, 0, time.UTC),
+		"March 2, 2026":                 time.Date(2026, 3, 2, 0, 0, 0, 0, time.UTC),
+		"2 March 2026":                  time.Date(2026, 3, 2, 0, 0, 0, 0, time.UTC),
+		"Thu, 24 Dec 2026 12:05 AM":     time.Date(2026, 12, 24, 0, 5, 0, 0, time.UTC),
+		"2026-12-24":                    time.Date(2026, 12, 24, 0, 0, 0, 0, time.UTC),
+	} {
+		if got := parseDate(s); !got.Equal(want) {
+			t.Errorf("%q = %v", s, got)
+		}
+	}
+	// Those that could mean two days are left to the article to settle.
+	for _, s := range []string{"yesterday", "PM", "12/11/2026", "24 Foo 2026 10:00:00 GMT", "Thu, 99 Dec 2026 10:00:00 GMT"} {
+		if got := parseDate(s); !got.IsZero() {
+			t.Errorf("%q = %v", s, got)
+		}
 	}
 }
 
@@ -316,12 +362,38 @@ func TestParseSorted(t *testing.T) {
 	if len(got.dropped) != 2 || len(rest) != 1 || rest[0].ID != 6 {
 		t.Errorf("dropped %d, rest %v", len(got.dropped), rest)
 	}
-	// With no excluded topics, nothing can be excluded.
-	if got, rest, _ := parseSorted(`{"stories": [[1]], "excluded": [2]}`, list[:2], false); len(got.dropped) != 0 || len(rest) != 1 {
-		t.Errorf("excluded without a list: %v %v", got, rest)
+	// With no excluded topics, nothing can be excluded: those are stories too.
+	// 1 already is one, 4 is an ad, and 5 was left out.
+	got, rest, err = parseSorted(`{"stories": [[1]], "excluded": [1, 2, 3, 4], "ads": [4]}`, list[:5], false)
+	if s := show(got.stories); err != nil || !slices.EqualFunc(s, [][]int64{{1}, {2}, {3}}, slices.Equal) || len(got.dropped) != 1 || len(rest) != 1 || rest[0].ID != 5 {
+		t.Errorf("excluded without a list: %v, dropped %v, rest %v, %v", s, got.dropped, rest, err)
 	}
 	if _, rest, err := parseSorted("I can't do that.", list, true); err == nil || len(rest) != 6 {
 		t.Errorf("no JSON: %v", err)
+	}
+}
+
+// What a model says before its answer may have objects of the same kind.
+func TestAnswerAfterReasoning(t *testing.T) {
+	const example, answer = `{"stories": [[1, 4], [2]], "excluded": [3], "ads": [5]}`, `{"stories": [[1, 2], [3], [4], [5]], "excluded": [], "ads": []}`
+	for name, s := range map[string]string{
+		"both tags":        "<think>Like " + example + ".</think>" + answer,
+		"only the closing": "The format is " + example + ". So:\n</think>\n\n" + answer,
+		"no tags":          "The format is " + example + ". So:\n```json\n" + answer + "\n```",
+		"another after":    answer + `\nI hope {this} helps. {"note": 1}`,
+	} {
+		got, rest, err := parseSorted(s, items(5), true)
+		if err != nil || len(got.stories) != 4 || len(got.dropped) != 0 || len(rest) != 0 {
+			t.Errorf("%s: %d stories, %d dropped, %d left, %v", name, len(got.stories), len(got.dropped), len(rest), err)
+		}
+	}
+	// Reasoning that never got to an answer isn't one.
+	if _, _, err := parseSorted("Like "+example+". Hm.</think>", items(5), true); err == nil {
+		t.Error("took an example for the answer")
+	}
+	// The tag may also be what a story is about.
+	if w, err := parseWriteup(`{"title": "Models leak </think> tags", "summary": ["They do."]}`); err != nil || w.Title != "Models leak </think> tags" {
+		t.Errorf("tag in the answer: %+v, %v", w, err)
 	}
 }
 

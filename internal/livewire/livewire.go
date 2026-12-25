@@ -568,19 +568,23 @@ func (r *refresh) newItems(ctx context.Context, userID int64) ([]*store.LiveItem
 		return nil, err
 	}
 	var items []*store.LiveItem
-	var over []string
 	perSource := map[int64]int{}
-	keys := map[string]bool{}
+	taken := map[string]bool{} // by key: false if there was no room for it
 	for _, it := range all {
-		if keys[it.Key] {
+		if taken[it.Key] {
 			continue // also in another of their feeds
 		}
-		keys[it.Key] = true
-		if perSource[it.SourceID]++; perSource[it.SourceID] > r.sys.LiveItemCap {
-			over = append(over, it.Key)
-			continue
+		// That other feed may still have room for it.
+		if taken[it.Key] = perSource[it.SourceID] < r.sys.LiveItemCap; taken[it.Key] {
+			perSource[it.SourceID]++
+			items = append(items, it)
 		}
-		items = append(items, it)
+	}
+	var over []string
+	for key, ok := range taken {
+		if !ok {
+			over = append(over, key)
+		}
 	}
 	return items, r.Store.MarkLiveSeen(ctx, userID, over)
 }

@@ -104,7 +104,13 @@ func readArticle(ctx context.Context, f *fetch.Fetcher, rawURL string) (a *artic
 		if locked(resp.Body) {
 			return nil, errLocked
 		}
-		doc, err := readability.FromReader(bytes.NewReader(resp.Body), resp.URL)
+		// The library can parse it too, but it guesses the charset.
+		root, _, err := parseHTML(resp)
+		if err != nil {
+			return nil, errNoText
+		}
+		parser := readability.NewParser()
+		doc, err := parser.ParseAndMutate(root, resp.URL)
 		if err != nil {
 			return nil, errNoText
 		}

@@ -61,6 +61,19 @@ func (e *element) attr(name string) string {
 	return ""
 }
 
+// base returns what the links in the element are relative to, given the same
+// for what's around it.
+func (e *element) base(outer *url.URL) *url.URL {
+	for _, a := range e.attrs {
+		if a.Name.Local == "base" && a.Name.Space == "http://www.w3.org/XML/1998/namespace" {
+			if u, err := url.Parse(resolve(outer, a.Value)); err == nil && u.Host != "" {
+				return u
+			}
+		}
+	}
+	return outer
+}
+
 // media reports whether the element is from Media RSS, whose names (title,
 // description, content) clash with RSS's and Atom's own.
 func (e *element) media() bool {
@@ -125,6 +138,7 @@ var (
 	xmlCharsetRe = regexp.MustCompile(`^\s*<\?xml\s[^>]*?\bencoding\s*=\s*["']([\w.:-]+)["']`)
 	charRefRe    = regexp.MustCompile(`&#(x[0-9a-fA-F]+|[0-9]+);`)
 	strayTagRe   = regexp.MustCompile(`<([^A-Za-z_:/!?])`)
+	feedTagRe    = regexp.MustCompile(`(?i)<([\w.-]+:)?(rss|feed|rdf)\b`)
 	nextItemRe   = regexp.MustCompile(`<(\w+:)?(item|entry)[\s>]`)
 )
 
@@ -217,8 +231,7 @@ func ParseFeed(body []byte, base *url.URL) (*Feed, error) {
 	}
 	body = toUTF8(body, contentType)
 	// Don't build a tree of a whole web page just to reject it.
-	head := bytes.ToLower(body[:min(len(body), 2048)])
-	if !bytes.Contains(head, []byte("<rss")) && !bytes.Contains(head, []byte("<feed")) && !bytes.Contains(head, []byte("rdf")) {
+	if !feedTagRe.Match(body[:min(len(body), 2048)]) {
 		return nil, errNotFeed
 	}
 	root, err := parseXML(body)
@@ -226,6 +239,7 @@ func ParseFeed(body []byte, base *url.URL) (*Feed, error) {
 		return nil, errNotFeed
 	}
 	f := &Feed{}
+	base = root.base(base)
 	var items []*element
 	switch root.name {
 	case "rss", "RDF":
@@ -234,11 +248,12 @@ func ParseFeed(body []byte, base *url.URL) (*Feed, error) {
 			return nil, errNotFeed
 		}
 		c := channels[0]
+		base = c.base(base)
 		f.Title, f.SiteURL = plainText(c.value("title")), resolve(base, c.value("link"))
 		// RSS 1.0 puts the items beside the channel.
 		items = append(c.all("item"), root.all("item")...)
 	case "feed":
-		f.Title, f.SiteURL = plainText(root.value("title")), resolve(base, atomLink(root))
+		f.Title, f.SiteURL = plainText(root.value("title")), atomLink(root, base)
 		items = root.all("entry")
 	default:
 		return nil, errNotFeed
@@ -268,9 +283,10 @@ func boolCmp(a, b bool) int {
 }
 
 func parseItem(e *element, base *url.URL) (FeedItem, bool) {
+	base = e.base(base)
 	link := e.value("link")
 	if link == "" {
-		link = atomLink(e)
+		link = atomLink(e, base)
 	}
 	if link == "" {
 		// An RSS guid is a link unless it says it isn't.
@@ -307,10 +323,10 @@ func parseItem(e *element, base *url.URL) (FeedItem, bool) {
 }
 
 // atomLink finds the page an Atom feed or entry is about.
-func atomLink(e *element) string {
+func atomLink(e *element, base *url.URL) string {
 	for _, l := range e.all("link") {
 		if rel := l.attr("rel"); (rel == "" || rel == "alternate") && l.attr("href") != "" {
-			return l.attr("href")
+			return resolve(l.base(base), l.attr("href"))
 		}
 	}
 	return ""
@@ -399,13 +415,41 @@ func resolve(base *url.URL, ref string) string {
 	return u.String()
 }
 
-// Go only understands the server's own zone abbreviations and GMT.
-var zones = strings.NewReplacer(" EST", " -0500", " EDT", " -0400", " CST", " -0600", " CDT", " -0500",
-	" MST", " -0700", " MDT", " -0600", " PST", " -0800", " PDT", " -0700", " GMT", " +0000", " UTC", " +0000", " UT", " +0000", " Z", " +0000",
-	" BST", " +0100", " CEST", " +0200", " CET", " +0100")
+// zones are the abbreviations that feeds use. Go only understands the server's
+// own and GMT. Where one means several zones, it's the most likely one.
+var zones = map[string]string{"GMT": "+0000", "UTC": "+0000", "UT": "+0000", "Z": "+0000", "WET": "+0000",
+	"EST": "-0500", "EDT": "-0400", "ET": "-0500", "CST": "-0600", "CDT": "-0500", "CT": "-0600", "MST": "-0700", "MDT": "-0600", "MT": "-0700",
+	"PST": "-0800", "PDT": "-0700", "PT": "-0800", "AKST": "-0900", "AKDT": "-0800", "HST": "-1000", "AST": "-0400", "ADT": "-0300",
+	"BST": "+0100", "WEST": "+0100", "CET": "+0100", "CEST": "+0200", "EET": "+0200", "EEST": "+0300", "SAST": "+0200", "MSK": "+0300",
+	"IST": "+0530", "SGT": "+0800", "HKT": "+0800", "AWST": "+0800", "JST": "+0900", "KST": "+0900", "ACST": "+0930", "ACDT": "+1030",
+	"AEST": "+1000", "AEDT": "+1100", "NZST": "+1200", "NZDT": "+1300"}
 
-var weekdayRe = regexp.MustCompile(`^[A-Za-z]+,?\s+(\d)`)
+// These bring a date in capitals into the form of dateLayouts.
+var (
+	dateMarks = strings.NewReplacer(",", " ", ". ", " ")
+	// The weekday adds nothing, and is sometimes wrong, misspelled or in
+	// another language: before "24 Dec", any word is one.
+	weekdayRe  = regexp.MustCompile(`^(?:(?:MON|TUE|WED|THU|FRI|SAT|SUN)[A-Z]*\s+|[A-Z]+\s+(\d+[\s-]+[A-Z]|\d{4}-))`)
+	septRe     = regexp.MustCompile(`\bSEPT\b`)
+	isoTimeRe  = regexp.MustCompile(`^(\d{4}-\d\d-\d\d)T`)
+	dateNoteRe = regexp.MustCompile(`\s*\([^)]*\)$`)
+	halfDayRe  = regexp.MustCompile(`(:\d\d)\s*([AP])\.?M\b\.?`)
+	offsetRe   = regexp.MustCompile(`(:\d\d(?:\.\d+)?(?: [AP]M)?)\s*(?:GMT|UTC)?\s*([+-]\d\d):?(\d\d)$`)
+	zoneRe     = regexp.MustCompile(`(:\d\d(?:\.\d+)?(?: [AP]M)?)\s*([A-Z]{1,5})$`)
+)
 
+var dateLayouts = func() (out []string) {
+	for _, day := range []string{"2 Jan 2006", "2 January 2006", "2 Jan 06", "2-Jan-2006", "2-Jan-06", "Jan 2 2006", "January 2 2006", "2006-01-02"} {
+		for _, clock := range []string{" 15:04:05", " 15:04", " 3:04:05 PM", " 3:04 PM"} {
+			out = append(out, day+clock+" -0700", day+clock)
+		}
+		out = append(out, day)
+	}
+	return out
+}()
+
+// parseDate returns the zero time for what it can't read. That includes dates
+// like 12/11/2026, which could be either of two days.
 func parseDate(s string) time.Time {
 	s = strings.Join(strings.Fields(s), " ")
 	if s == "" {
@@ -416,10 +460,17 @@ func parseDate(s string) time.Time {
 			return t
 		}
 	}
-	// The weekday adds nothing, and is sometimes wrong or misspelled.
-	s = zones.Replace(weekdayRe.ReplaceAllString(s, "$1"))
-	for _, layout := range []string{"2 Jan 2006 15:04:05 -0700", "2 Jan 2006 15:04 -0700", "2 January 2006 15:04:05 -0700", "2 Jan 06 15:04:05 -0700", "2 Jan 06 15:04 -0700",
-		"2006-01-02 15:04:05 -0700", "2006-01-02T15:04:05", "2006-01-02 15:04:05", "2 Jan 2006 15:04:05", "2 Jan 2006", "2006-01-02"} {
+	s = oneLine(dateMarks.Replace(strings.ToUpper(s)))
+	s = septRe.ReplaceAllString(weekdayRe.ReplaceAllString(s, "$1"), "SEP")
+	s = dateNoteRe.ReplaceAllString(isoTimeRe.ReplaceAllString(s, "$1 "), "")
+	s = halfDayRe.ReplaceAllString(s, "$1 ${2}M")
+	s = offsetRe.ReplaceAllString(s, "$1 $2$3")
+	if m := zoneRe.FindStringSubmatch(s); m != nil && m[2] != "AM" && m[2] != "PM" {
+		// With a zone nobody knows, the time is still right to within a day.
+		s = strings.TrimSpace(strings.TrimSuffix(s, m[2]) + " " + zones[m[2]])
+	}
+	s = oneLine(s)
+	for _, layout := range dateLayouts {
 		if t, err := time.Parse(layout, s); err == nil {
 			return t
 		}

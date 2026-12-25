@@ -458,6 +458,23 @@ func TestItemCap(t *testing.T) {
 	r.wantFeed(bob, "New/1", "A/1")
 }
 
+// A story that's over the limit of one feed can still come from another.
+func TestItemCapWithTwoFeeds(t *testing.T) {
+	r := newRig(t)
+	r.settings(func(s *store.SystemSettings) { s.LiveItemCap = 2 })
+	r.site.set("main", "A", "B", "Moon", "Mars", "Sun", "C")
+	r.site.set("science", "Moon", "Mars", "Sun")
+	// The stories of the feed that's read first come first.
+	r.user("bob", "main")
+	r.run(false)
+	ann := r.user("ann", "main", "science")
+	r.run(false)
+	r.wantFeed(ann, "A/1", "B/1", "Moon/1", "Mars/1")
+	// What neither had room for is skipped for good.
+	r.run(false)
+	r.wantFeed(ann, "A/1", "B/1", "Moon/1", "Mars/1")
+}
+
 func TestUnreadableArticles(t *testing.T) {
 	r := newRig(t)
 	r.site.set("wire", "Fine", "Blocked", "Paid", "Video", "Flaky")
@@ -783,6 +800,33 @@ func TestLargeFeed(t *testing.T) {
 		t.Errorf("run: %+v, %q", run, r.sources(ann)[0].Error)
 	}
 	r.wantFeed(ann, "Big/1", "Small/1")
+	// It's also found from the site's address.
+	r.site.page("/", `<html><head><link rel="alternate" type="application/rss+xml" href="/feed/wire"></head><body><p>`+strings.Repeat(filler, 4)+`</p></body></html>`)
+	if list, err := r.Probe(t.Context(), r.site.URL); err != nil || len(list) != 1 || list[0].URL != r.site.URL+"/feed/wire" || list[0].Page {
+		t.Errorf("probe: %+v, %v", list, err)
+	}
+}
+
+// Articles name their charset in the same places as other pages, and get it
+// wrong as often.
+func TestArticleEncoding(t *testing.T) {
+	const quote = "It isn’t final — “not yet”, the mayor said. "
+	for _, c := range []struct{ name, contentType, body, want string }{
+		{"UTF-8", "text/html; charset=utf-8", quote, quote},
+		{"a stray byte", "text/html; charset=utf-8", quote + "\xe9 ", quote},
+		{"only in the header", "text/html; charset=windows-1251", "\xcc\xfd\xf0 \xf1\xea\xe0\xe7\xe0\xeb. ", "Мэр сказал. "},
+		{"wrong in the header", "text/html; charset=utf-8", "The caf\xe9 isn\x92t open. ", "The café isn’t open. "},
+	} {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Type", c.contentType)
+			io.WriteString(w, "<html><head><title>x</title></head><body><article><p>"+strings.Repeat(c.body, 10)+"</p><p>"+strings.Repeat(filler, 4)+"</p></article></body></html>")
+		}))
+		a, err := readArticle(t.Context(), fetch.NewInsecureForTests(), srv.URL)
+		srv.Close()
+		if err != nil || !strings.HasPrefix(a.Text, strings.TrimSpace(c.want)) {
+			t.Errorf("%s: %.120q, %v", c.name, a.Text, err)
+		}
+	}
 }
 
 // One article's date must not take the server down.

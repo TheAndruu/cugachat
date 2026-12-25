@@ -233,20 +233,31 @@ func (r *refresh) textBudget(limit int) int {
 
 // decodeAnswer finds the JSON object in a model's answer: some add a code
 // fence or a sentence around it. ok checks that it's the right one.
+//
+// Some think aloud first, and not all servers mark that, or they leave out the
+// tag it starts with. It may have examples and drafts of the answer, so the
+// last object is the one, unless the thinking only ends after it.
 func decodeAnswer[T any](answer string, ok func(*T) bool) (*T, error) {
 	answer = chat.StripThinking(answer)
-	for tries := 0; tries < 20; tries++ {
+	var found *T
+	for tries := 0; tries < 1000; tries++ {
 		i := strings.IndexByte(answer, '{')
 		if i < 0 {
 			break
 		}
+		answer = answer[i:]
 		var v T
-		if json.NewDecoder(strings.NewReader(answer[i:])).Decode(&v) == nil && ok(&v) {
-			return &v, nil
+		d := json.NewDecoder(strings.NewReader(answer))
+		if d.Decode(&v) == nil && ok(&v) {
+			found, answer = &v, answer[d.InputOffset():]
+		} else {
+			answer = answer[1:]
 		}
-		answer = answer[i+1:]
 	}
-	return nil, errors.New("the model's answer wasn't in the requested format")
+	if found == nil || strings.Contains(answer, "</think>") {
+		return nil, errors.New("the model's answer wasn't in the requested format")
+	}
+	return found, nil
 }
 
 // candidate is an item with its article, ready for the model.
@@ -378,10 +389,15 @@ func parseSorted(answer string, items []*candidate, hasExcludes bool) (out sorte
 		used[n-1] = true
 		return items[n-1]
 	}
-	// Exclusions win if the model lists an item twice.
+	// Exclusions win if the model lists an item twice. With no excluded topics,
+	// there can't be any: those are stories, whatever the model thinks of them.
 	drop := v.Ads
 	if hasExcludes {
 		drop = append(drop, v.Excluded...)
+	} else {
+		for _, n := range v.Excluded {
+			v.Stories = append(v.Stories, group{n})
+		}
 	}
 	for _, n := range drop {
 		if c := take(n); c != nil {

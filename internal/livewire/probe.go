@@ -199,7 +199,7 @@ func (p *probe) checkFeeds(ctx context.Context, urls []string, known bool) (foun
 			if err != nil {
 				return
 			}
-			resp, err := p.Fetcher.Get(ctx, u, feedHeader, fetch.MaxBodyBytes)
+			resp, err := p.Fetcher.Get(ctx, u, feedHeader, maxPageBytes)
 			leave()
 			if err != nil {
 				if known && errors.Is(statusErr(err), errLocked) {
