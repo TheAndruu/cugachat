@@ -16,6 +16,7 @@ import (
 	"net/http/cookiejar"
 	"net/http/httptest"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -335,6 +336,41 @@ func TestChatFlow(t *testing.T) {
 	h.do(admin, "GET", "/api/search?q=hello", nil, &hits)
 	if len(hits) != 1 || hits[0].ConversationID != convID {
 		t.Fatalf("search: %+v", hits)
+	}
+}
+
+// The settings pages send only what was changed on them, so they don't undo
+// each other's changes, even at the same time.
+func TestSettingsAreMerged(t *testing.T) {
+	h := newHarness(t)
+	admin, modelID := h.setupAdmin()
+	changes := map[string]any{"web_search_enabled": true, "search_results": 3, "max_tool_rounds": 9, "safe_search": 2, "title_model_id": modelID,
+		"live_interval_minutes": 360, "live_quiet_start": 1, "live_quiet_end": 5, "live_item_cap": 7, "tts_speed": 1.5}
+	var wg sync.WaitGroup
+	for k, v := range changes {
+		wg.Go(func() {
+			if code := h.do(admin, "PUT", "/api/admin/settings", map[string]any{k: v}, nil); code != 200 {
+				t.Errorf("%s: %d", k, code)
+			}
+		})
+	}
+	wg.Wait()
+	var got map[string]any
+	h.do(admin, "GET", "/api/admin/settings", nil, &got)
+	for k, v := range changes {
+		if fmt.Sprint(got[k]) != fmt.Sprint(v) {
+			t.Errorf("%s = %v, want %v", k, got[k], v)
+		}
+	}
+	// A refused change leaves everything as it was.
+	for _, bad := range []any{map[string]any{"live_item_cap": 0, "search_results": 5}, map[string]any{"live_item_cap": "many"}, []int{1}} {
+		if code := h.do(admin, "PUT", "/api/admin/settings", bad, nil); code != 400 {
+			t.Errorf("%v: %d", bad, code)
+		}
+	}
+	var after map[string]any
+	if h.do(admin, "GET", "/api/admin/settings", nil, &after); !reflect.DeepEqual(got, after) {
+		t.Errorf("%v became %v", got, after)
 	}
 }
 

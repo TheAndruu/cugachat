@@ -59,6 +59,12 @@ func TestParseAtomAndRDF(t *testing.T) {
 	if f.SiteURL != "https://example.com/blog" || len(f.Items) != 1 || f.Items[0].URL != "https://example.com/hello" || f.Items[0].Text != "Inline markup" {
 		t.Fatalf("atom: %+v", f)
 	}
+	// Text and markup stay in the order they were in.
+	f = parse(t, `<feed><entry><title type="xhtml"><div>The <em>mayor</em> did <B>n<i>o</i>t</B> attend</div></title><link href="/x"/>
+<content type="xhtml"><div>Before <a href="/y">the vote</a>, all agreed.<p>Then <b>nobody</b> did.</p>The <br/>end</div></content></entry></feed>`)
+	if it := f.Items[0]; it.Title != "The mayor did not attend" || it.Text != "Before the vote, all agreed.\nThen nobody did.\nThe\nend" {
+		t.Errorf("order: %q, %q", it.Title, it.Text)
+	}
 	f = parse(t, `<?xml version="1.0" encoding="ISO-8859-1"?><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#" xmlns="http://purl.org/rss/1.0/" xmlns:dc="http://purl.org/dc/elements/1.1/">
 <channel><title>Caf`+"\xe9"+`</title><link>https://example.com</link></channel>
 <item><title>One</title><link>https://example.com/1</link><dc:date>2026-12-24T10:00:00-05:00</dc:date></item></rdf:RDF>`)
@@ -73,10 +79,66 @@ func TestParseBrokenFeeds(t *testing.T) {
 	if len(f.Items) != 1 || f.Items[0].Title != "Q&A today" || f.Items[0].ImageURL != "https://example.com/t.jpg" {
 		t.Fatalf("broken: %+v", f)
 	}
+	// Characters that XML doesn't allow, and things that aren't tags, are common.
+	// Nothing is lost to them: not their story, nor the ones after it.
+	item := func(title string) string {
+		return "<item><title>" + title + "</title><link>/" + title[:1] + "</link></item>"
+	}
+	titles := func(body string) (out []string) {
+		for _, it := range parse(t, body).Items {
+			out = append(out, it.Title)
+		}
+		return out
+	}
+	for bad, want := range map[string]string{
+		"B tab\x0bbed": "B tabbed", "B caf\xe9": "B café", "B&#11; &#x0B;&#38; &#x26; &#8217;": "B & & ’", "B <3 and < 5": "B <3 and < 5",
+		"<![CDATA[B <b>bold</b> <3]]>": "B bold <3",
+	} {
+		link := "<link>/B</link>"
+		if got := titles("<rss><channel><title>T\x01</title>" + item("A") + "<item><title>" + bad + "</title>" + link + "</item>" + item("C") + "</channel></rss>"); !slices.Equal(got, []string{"A", want, "C"}) {
+			t.Errorf("%q: %q", bad, got)
+		}
+	}
+	// What can't be made sense of costs only its own story.
+	for _, bad := range []string{"B ]]> x", "B <a title='<b>'>x</a>", "B <![CDATA[ never closed", "B </ x>"} {
+		for _, body := range []string{"<rss><channel><title>T</title>%s</channel></rss>", "<rdf:RDF><channel><title>T</title></channel>%s</rdf:RDF>"} {
+			if got := titles(strings.Replace(body, "%s", item("A")+item(bad)+item("C")+item("D"), 1)); !slices.Equal(got, []string{"A", "C", "D"}) {
+				t.Errorf("%q: %q", bad, got)
+			}
+		}
+	}
 	for _, s := range []string{"", "hello", "<html><head><title>x</title></head></html>", `{"rss": "<rss"}`, "<rss></rss>", "<!-- <rss> --><html></html>",
 		"<rss>" + strings.Repeat("<a>", 100)} {
 		if f, err := ParseFeed([]byte(s), nil); err == nil {
 			t.Errorf("%.40q parsed as a feed: %+v", s, f)
+		}
+	}
+}
+
+func TestFeedCharsets(t *testing.T) {
+	utf16 := func(s string) string {
+		out := "\xff\xfe"
+		for _, r := range s {
+			out += string([]byte{byte(r), byte(r >> 8)})
+		}
+		return out
+	}
+	const feed = `<rss><channel><title>T</title><item><title>%s</title><link>/x</link></item></channel></rss>`
+	in := func(charset, title string) string {
+		head := ""
+		if charset != "" {
+			head = `<?xml version="1.0" encoding="` + charset + `"?>`
+		}
+		return head + strings.Replace(feed, "%s", title, 1)
+	}
+	for body, want := range map[string]string{
+		in("", "Café"): "Café", in("ISO-8859-1", "Caf\xe9"): "Café", in("ISO-8859-1", "Café"): "Café", // declared wrongly
+		in("utf-8", "Caf\xe9 \x93open\x94"): "Café “open”", in("no-such", "Café"): "Café",
+		in("windows-1251", "\xcc\xee\xf1\xea\xe2\xe0"): "Москва", in("Shift_JIS", "\x93\xfa\x96{"): "日本", in("iso-2022-jp", "\x1b$BF|K\\\x1b(B"): "日本",
+		in("utf-8", "Café, naïve, r\xe9sum\xe9, été, où"): "Café, naïve, r\ufffdsum\ufffd, été, où", utf16(in("utf-16", "Café")): "Café",
+	} {
+		if f := parse(t, body); len(f.Items) != 1 || f.Items[0].Title != want {
+			t.Errorf("%q: %+v, want %q", body, f.Items, want)
 		}
 	}
 }
@@ -101,6 +163,59 @@ func TestItemKey(t *testing.T) {
 	}
 	if itemKey("https://news.example.com/item?id=1") == itemKey("https://news.example.com/item?id=2") {
 		t.Error("different items share a key")
+	}
+}
+
+// Many feeds link all of their items to the same page.
+func TestItemKeys(t *testing.T) {
+	const feedURL = "https://example.com/feed"
+	item := func(url, title string) FeedItem { return FeedItem{URL: "https://example.com" + url, Title: title} }
+	// read reads a feed on top of what's stored, and says which items are new.
+	read := func(stored map[string]store.LiveItem, list ...FeedItem) (out []string) {
+		f := &Feed{SiteURL: "https://example.com/", Items: list}
+		for i, k := range f.itemKeys(feedURL, stored) {
+			if _, found := stored[k]; !found {
+				stored[k] = store.LiveItem{Key: k, URL: list[i].URL, Title: list[i].Title}
+				out = append(out, list[i].Title)
+			}
+		}
+		return out
+	}
+	want := func(name string, got []string, want ...string) {
+		t.Helper()
+		if !slices.Equal(got, want) {
+			t.Errorf("%s: got %q, want %q", name, got, want)
+		}
+	}
+
+	stored := map[string]store.LiveItem{}
+	want("spots on a page", read(stored, item("/notes#dec-24", "December 24"), item("/notes#dec-23", "December 23")), "December 24", "December 23")
+	want("the same again", read(stored, item("/notes#dec-24", "December 24"), item("/notes#dec-23", "December 23")))
+	want("one more", read(stored, item("/notes#dec-25", "December 25"), item("/notes#dec-24", "December 24")), "December 25")
+	want("just one", read(stored, item("/notes#dec-26", "December 26")), "December 26")
+
+	stored = map[string]store.LiveItem{}
+	want("just one at a time", read(stored, item("/notes#dec-23", "December 23")), "December 23")
+	want("then another", read(stored, item("/notes#dec-24", "December 24")), "December 24")
+	want("and both", read(stored, item("/notes#dec-24", "December 24"), item("/notes#dec-23", "December 23")))
+
+	stored = map[string]store.LiveItem{}
+	want("one link", read(stored, item("/alerts", "Line 2 is late"), item("/alerts", "Line 1 is late")), "Line 2 is late", "Line 1 is late")
+	want("and more", read(stored, item("/alerts", "Line 3 is late"), item("/alerts", "Line 2 is late")), "Line 3 is late")
+	want("the feed's own page", read(map[string]store.LiveItem{}, item("/", "a"), item("/", "b")), "a", "b")
+	stored = map[string]store.LiveItem{}
+	want("the feed's own page, once", read(stored, item("/", "a")), "a")
+	want("the feed's own page, again", read(stored, item("/", "b")), "b")
+	want("parameters", read(map[string]store.LiveItem{}, item("/view?ref=24-01", "a"), item("/view?ref=24-02", "b"), item("/view?source=x", "c")), "a", "b", "c")
+
+	// Everything else stays one story: listed twice, with an edited headline, or
+	// with other tracking.
+	stored = map[string]store.LiveItem{}
+	want("twice", read(stored, item("/a", "Story"), item("/a?utm_source=x", "Story"), item("/b", "Other")), "Story", "Other")
+	want("edited", read(stored, item("/a", "Story, updated"), item("/b?utm_source=y", "Other")))
+	f := &Feed{Items: []FeedItem{item("/a?utm_source=x", "Story")}}
+	if k := f.itemKeys(feedURL, nil); k[0] != "example.com/a" {
+		t.Errorf("the same story in another feed has the key %q", k[0])
 	}
 }
 
@@ -144,6 +259,28 @@ func TestSchedule(t *testing.T) {
 	// Clocks go back on November 1, 2026: still 6:00 and every 2 hours.
 	if n := c.next(time.Date(2026, 11, 1, 1, 30, 0, 0, ny)); n.Hour() != 6 || n.Day() != 1 {
 		t.Errorf("after the clocks changed: %v", n)
+	}
+	// They go forward on March 14, 2027: there's no 2:00, so the day starts at
+	// 3:00, and goes on as usual.
+	for _, x := range []struct {
+		c    schedule
+		want string
+	}{
+		{schedule{30 * time.Minute, 0, 2}, "3:00 3:30 4:00 4:30"},
+		{schedule{2 * time.Hour, 0, 2}, "3:00 4:00 6:00 8:00"},
+		{schedule{24 * time.Hour, 22, 2}, "3:00"},
+		{schedule{2 * time.Hour, 0, 6}, "6:00 8:00 10:00 12:00"},
+	} {
+		var got []string
+		for _, s := range x.c.slots(time.Date(2027, 3, 14, 12, 0, 0, 0, ny), 0) {
+			got = append(got, s.Format("3:04"))
+		}
+		if got := strings.Join(got[:min(4, len(got))], " "); got != x.want {
+			t.Errorf("%v on the day the clocks go forward: %s, want %s", x.c, got, x.want)
+		}
+		if n := x.c.next(time.Date(2027, 3, 13, 23, 59, 0, 0, ny)); n.Day() != 14 {
+			t.Errorf("%v skips the day: %v", x.c, n)
+		}
 	}
 }
 

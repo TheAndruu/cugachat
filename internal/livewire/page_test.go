@@ -1,6 +1,8 @@
 package livewire
 
 import (
+	"fmt"
+	"net/http"
 	"net/url"
 	"slices"
 	"strings"
@@ -9,11 +11,12 @@ import (
 
 	"cugachat/internal/provider"
 	"cugachat/internal/store"
+	"cugachat/internal/tools/fetch"
 )
 
 func pageOf(body string) *page {
 	u, _ := url.Parse("https://example.com/news/")
-	return readPage([]byte(body), u)
+	return readPage(&fetch.Response{URL: u, Header: http.Header{"Content-Type": {"text/html"}}, Body: []byte(body)})
 }
 
 func show(p *page) (out []string) {
@@ -134,6 +137,124 @@ func TestCompare(t *testing.T) {
 	}
 }
 
+// A status is news however short it is, and in whatever way it's shown.
+func TestShortStatuses(t *testing.T) {
+	at := time.Date(2026, 12, 24, 12, 0, 0, 0, time.UTC)
+	for name, layout := range map[string]string{
+		"divs":                    `<div><div>{N}</div><div>{S}</div></div>`,
+		"divs in a grid":          `<div><div>Glacier Point Road</div><div>Open</div><div>{N}</div><div>{S}</div></div>`,
+		"the only row":            `<table><tr><td>{N}</td><td>{S}</td></tr></table>`,
+		"the first row":           `<table><thead><tr><th>Road</th><th>Status</th></tr></thead><tbody><tr><td>{N}</td><td>{S}</td></tr><tr><td>Big Oak</td><td>Open</td></tr></tbody></table>`,
+		"the second row":          `<table><tr><td>Big Oak</td><td>Open</td></tr><tr><td>{N}</td><td>{S}</td></tr></table>`,
+		"a row with more":         `<table><tr><td><a href="/r">{N}</a></td><td>{S}</td><td>3:15 PM</td><td>-</td></tr></table>`,
+		"list, colon":             `<ul><li>Big Oak: Open</li><li>{N}: {S}</li></ul>`,
+		"list, bold":              `<ul><li><strong>{N}</strong> {S}</li></ul>`,
+		"list, bold and colon":    `<ul><li><strong>{N}:</strong> {S}</li></ul>`,
+		"list, linked":            `<ul><li><a href="/r">{N}</a> {S}</li></ul>`,
+		"list, divs":              `<ul><li><div>{N}</div><div>{S}</div></li></ul>`,
+		"definitions":             `<dl><dt>Big Oak</dt><dd>Open</dd><dt>{N}</dt><dd>{S}</dd></dl>`,
+		"paragraph, colon":        `<p>{N}: {S}</p>`,
+		"paragraph, dash":         `<p>{N} – {S}</p>`,
+		"heading":                 `<h3>{N}</h3><p>{S}</p>`,
+		"heading, its own box":    `<h3>{N}</h3><div><div><p>{S}</p></div></div>`,
+		"heading, subheading":     `<h3>{N}</h3><h4>{S}</h4>`,
+		"heading, after text":     `<h3>{N}</h3><p>` + filler + `</p><p>{S}</p>`,
+		"heading, status in list": `<h3>{N}</h3><ul><li>Elevation: 9,943 ft</li><li>Status: {S}</li></ul>`,
+		"linked name":             `<div><div><a href="/r">{N}</a></div><div>{S}</div></div>`,
+		"linked status":           `<div><div>{N}</div><div><a href="/r">{S}</a></div></div>`,
+		"linked card":             `<a href="/r"><div>{N}</div><div>{S}</div></a>`,
+	} {
+		for _, c := range [][3]string{
+			{"Tioga Road", "Closed", "Open"}, {"US 50", "Open", "Closed"}, {"Glacier Point Road and Badger Pass", "Open", "Closed"}, {"Burn ban", "No", "Yes"}, {"Drought", "Level 2", "Level 3"},
+		} {
+			road := func(status string) *page {
+				return pageOf(`<p>` + filler + `</p><h2>Current conditions</h2>` + strings.NewReplacer("{N}", c[0], "{S}", status).Replace(layout) + `<p>` + filler + ` Really.</p>`)
+			}
+			pages := map[string]*page{c[1]: road(c[1]), c[2]: road(c[2])}
+			// It changes, and it changes back within the day.
+			mem, readAt := remembered(nil, pages[c[1]], at), at
+			for i, status := range []string{c[1], c[2], c[1], c[1]} {
+				now := at.Add(time.Duration(i+1) * 2 * time.Hour)
+				n := compare(mem, readAt.UnixMilli(), pages[status], "https://example.com/news/")
+				if want := i == 1 || i == 2; !want && len(n.fresh)+len(n.gone) > 0 {
+					t.Errorf("%s, %s still %s: %q", name, c[0], status, show(&page{passages: n.fresh}))
+				} else if want && (len(n.fresh) != 1 || !strings.Contains(n.fresh[0].full(), c[0]) || !strings.Contains(n.fresh[0].full(), status) || !strings.Contains(n.before[0], c[0]) || len(n.gone) > 0) {
+					t.Errorf("%s, %s now %s: %q, before %v, gone %q", name, c[0], status, show(&page{passages: n.fresh}), n.before, n.gone)
+				}
+				mem, readAt = remembered(mem, pages[status], now), now
+			}
+		}
+	}
+	// Two roads can have the same status, and a date can be one.
+	for _, c := range [][3]string{
+		{`<h3>Tioga Road</h3><p>Status: Open</p><h3>US 50</h3><p>Status: Closed</p>`, `<h3>Tioga Road</h3><p>Status: Closed</p><h3>US 50</h3><p>Status: Closed</p>`, "Tioga Road | Status: Closed"},
+		{`<h2>Closed roads</h2><ul><li>US 50</li></ul>`, `<h2>Closed roads</h2><ul><li>US 50</li><li>CA 89</li></ul>`, "Closed roads | CA 89"},
+		{`<dl><dt>Next council meeting</dt><dd>01/15/2027</dd></dl>`, `<dl><dt>Next council meeting</dt><dd>02/20/2027</dd></dl>`, "Next council meeting | 02/20/2027"},
+	} {
+		if n := compare(remembered(nil, pageOf(c[0]), at), at.UnixMilli(), pageOf(c[1]), "https://example.com/news/"); len(n.fresh) != 1 || n.fresh[0].full() != c[2] {
+			t.Errorf("%s: %q", c[1], show(&page{passages: n.fresh}))
+		}
+	}
+	// The same words elsewhere can mean nothing, or that there's trouble in
+	// another place. The model gets to see where they were.
+	const delays = `<p>Delays due to signal problems</p>`
+	line5, line7 := pageOf(`<h3>Line 5</h3>`+delays), pageOf(`<h3>Line 7</h3>`+delays)
+	if n := compare(remembered(nil, line5, at), at.UnixMilli(), line7, "https://example.com/news/"); len(n.fresh) != 1 || n.before[0] != "Line 5 | Delays due to signal problems" || len(n.gone) > 0 {
+		t.Errorf("another line: %q, before %v, gone %q", show(&page{passages: n.fresh}), n.before, n.gone)
+	}
+	// It's also news if the same happens again another day, in the same words.
+	quiet, keys := pageOf(`<p>`+filler+`</p>`), map[string]bool{}
+	for day := range 3 {
+		now := at.AddDate(0, 0, 2*day)
+		n := compare(remembered(remembered(nil, line7, now.Add(-25*time.Hour)), quiet, now), now.UnixMilli(), line7, "https://example.com/news/")
+		items, err := n.parseNews(`{"stories": [{"headline": "Delays on line 7", "passages": [1]}]}`, 10, now)
+		if err != nil || len(items) != 1 {
+			t.Fatalf("day %d: %+v, %v", day, items, err)
+		}
+		keys[items[0].Key] = true
+	}
+	if len(keys) != 3 {
+		t.Errorf("delays on 3 days are %d stories", len(keys))
+	}
+	// Not everything short is one. Many things change all the time.
+	for _, c := range [][2]string{
+		{`<div><div>Downloads</div><div>10,234</div></div>`, `<div><div>Downloads</div><div>10,240</div></div>`},
+		{`<div><div>Forum</div><div>1.2k users online</div></div>`, `<div><div>Forum</div><div>1.3k users online</div></div>`},
+		{`<p>Views: 1,204</p><p>203 reactions</p>`, `<p>Views: 1,377</p><p>211 reactions</p>`},
+		{`<button>Subscribe</button>`, `<button>Sign up now</button>`},
+		{`<ul><li><a href="/a">News</a></li></ul>`, `<ul><li><a href="/a">News</a></li><li><a href="/c">Weather</a></li></ul>`},
+		{`<div><div>DJIA</div><div>42,010.5</div><div>+0.4%</div></div>`, `<div><div>DJIA</div><div>42,022.1</div><div>+0.5%</div></div>`},
+		{`<p>Updated: 3:15 PM</p><p>Last updated on December 23, 2026</p>`, `<p>Updated: 4:20 PM</p><p>Last updated on December 24, 2026</p>`},
+		{`<table><tr><td>US 50</td><td>Open</td><td>Updated 12/23/2026</td></tr></table>`, `<table><tr><td>US 50</td><td>Open</td><td>Updated 12/24/2026</td></tr></table>`},
+		{`<div><div>Wed</div><div>Dec 23</div></div>`, `<div><div>Thu</div><div>Dec 24</div></div>`},
+	} {
+		if n := compare(remembered(nil, pageOf(c[0]), at), at.UnixMilli(), pageOf(c[1]), "https://example.com/news/"); len(n.fresh) > 0 {
+			t.Errorf("%s: %q", c[1], show(&page{passages: n.fresh}))
+		}
+	}
+	// Headlines that take turns aren't news, even with a colon.
+	const live, opinion = `<h3><a href="/a">Live: Storm nears the coast</a></h3>`, `<h3><a href="/b">Live: Mayor speaks to voters</a></h3>`
+	mem := remembered(remembered(nil, pageOf(live), at), pageOf(opinion), at.Add(time.Hour))
+	if n := compare(mem, at.Add(time.Hour).UnixMilli(), pageOf(live), "https://example.com/news/"); len(n.fresh) > 0 {
+		t.Errorf("a headline is back: %q", show(&page{passages: n.fresh}))
+	}
+}
+
+func TestHeadlinesAreKept(t *testing.T) {
+	for text, link := range map[string]bool{
+		"More snow on the way tonight": false, "More than 40 dead in quake": false, "Full moon festival is Friday": false, "Details emerge in bank fire": false,
+		"See who won the mayor's race": false, "Learn to ski for free": false, "Continue to boil water, city says": false, "View from the top": false, "More details emerge in fire": false,
+		"Read more": true, "Read more about the budget": true, "READ MORE »": true, "Learn more": true, "See all": true, "View all news": true, "View details": true, "View post": true,
+		"Full story": true, "More": true, "More info": true, "More news...": true, "(more…)": true, "Continue reading": true, "Continue reading “Mayor opens the new bridge downtown”": true,
+		"Details": true, "Find out more": true, "Read the full story": true, "Read article →": true, "Show more": true,
+	} {
+		p := pageOf(`<h3>The introduction above</h3><p><a href="/story">` + text + `</a></p>`)
+		if got := len(p.passages) == 1 && p.passages[0].Link != ""; got != link {
+			t.Errorf("%q: only a link is %v, want %v: %q", text, got, link, show(p))
+		}
+	}
+}
+
 func TestParseNews(t *testing.T) {
 	now := time.Now()
 	p := pageOf(`<h3><a href="/a?utm_source=x">Mayor opens the new bridge</a></h3><p>It took nine years to build.</p>
@@ -176,13 +297,125 @@ func TestParseNews(t *testing.T) {
 	if again := parse(`{"stories": [{"headline": "Other words", "passages": [4, 5], "link": 0}]}`); again[0].Key != library.Key {
 		t.Errorf("same passages, different keys: %q, %q", again[0].Key, library.Key)
 	}
+	// Small models have many ways to say that there's no link.
+	for _, none := range []string{`null`, `"none"`, `""`, `"n/a"`, `false`, `true`, `"0"`, `[]`, `99`, `-1`, `"https://example.com/a"`, `{"passage": 1}`, `99999999999999999999`} {
+		if got := parse(`{"stories": [{"headline": "Library closed", "passages": [4, 5], "link": ` + none + `}, {"headline": "Bridge", "passages": [1], "link": "1"}]}`); len(got) != 2 ||
+			got[0].Key != library.Key || got[1].Key != bridge.Key {
+			t.Errorf("link %s: %+v", none, got)
+		}
+	}
 	if got := parse(`Nothing new. {"stories": []}`); len(got) != 0 {
 		t.Errorf("nothing: %+v", got)
 	}
-	for _, s := range []string{"", "Nothing new.", `{"news": []}`} {
+	for _, s := range []string{"", "Nothing new.", `{"news": []}`, `{"stories": [{"headline": "Bridge", "passages": [99], "link": 1}, {"headline": "Library", "passages": "all"}]}`} {
 		if _, err := n.parseNews(s, 10, now); err == nil {
 			t.Errorf("%q accepted", s)
 		}
+	}
+}
+
+// Some pages name a charset wrongly, or not at all, and some have links that
+// aren't relative to their own address.
+func TestPageEncodingAndBase(t *testing.T) {
+	u, _ := url.Parse("https://example.com/town/news")
+	for _, c := range []struct{ contentType, head, city string }{
+		{"text/html; charset=ISO-8859-1", "", "Municipalit\xe9"},
+		{"text/html", `<meta charset="windows-1252">`, "Municipalit\xe9"},
+		{"text/html", "", "Municipalit\xe9"},
+		{"text/html; charset=utf-8", "", "Municipalit\xe9"},
+		{"text/html; charset=ISO-8859-1", `<meta charset="iso-8859-1">`, "Municipalité"},
+		{"text/html; charset=utf-8", "", "Municipalité"},
+	} {
+		resp := &fetch.Response{URL: u, Header: http.Header{"Content-Type": {c.contentType}}, Body: []byte(`<html><head><title>` + c.city + `</title>` + c.head +
+			`</head><body><p>` + strings.Repeat(filler, 8) + `</p><h3><a href="story-1">The ` + c.city + ` opens a new bridge</a></h3></body></html>`)}
+		p := readPage(resp)
+		if h := p.passages[1]; p.title != "Municipalité" || h.Text != "The Municipalité opens a new bridge" || h.Link != "https://example.com/town/story-1" {
+			t.Errorf("%s %s: %q, %q", c.contentType, c.head, p.title, show(p))
+		}
+	}
+	for base, want := range map[string]string{`<base href="/">`: "https://example.com/news/1", `<base target="_blank"><base href="https://cdn.example.org/a/">`: "https://cdn.example.org/a/news/1",
+		`<base href="mailto:x">`: "https://example.com/town/news/1", "": "https://example.com/town/news/1"} {
+		resp := &fetch.Response{URL: u, Header: http.Header{}, Body: []byte("<html><head>" + base + `</head><body><h3><a href="news/1">A headline that is long enough</a></h3></body></html>`)}
+		if got := readPage(resp).passages[0].Link; got != want {
+			t.Errorf("%s: %s, want %s", base, got, want)
+		}
+		if links := findLinks(resp); !links.keys[itemKey(want)] {
+			t.Errorf("%s: %v lacks %s", base, links.keys, want)
+		}
+	}
+}
+
+// Following a page with the state of the roads.
+func TestPageStatuses(t *testing.T) {
+	r := newRig(t)
+	set := func(status string) {
+		r.site.page("/roads", `<html><head><title>Roads</title></head><body><p>`+strings.Repeat(filler, 2)+`</p><h2>Roads</h2>
+<ul><li><a href="/us50">NEWS US 50</a> `+status+`</li><li>CA 89: Open</li></ul></body></html>`)
+	}
+	ann := r.user("ann")
+	r.followPage(ann, "/roads")
+	set("Open")
+	r.run(false)
+	first := len(r.feed(ann))
+	// Each change is news, also back to what it was.
+	for i, status := range []string{"Closed", "Open", "Closed"} {
+		set(status)
+		r.run(false)
+		r.run(false)
+		entries, err := r.Store.ListLiveEntries(t.Context(), ann, 0, 50)
+		if err != nil || len(entries) != first+i+1 || !strings.HasSuffix(entries[0].Title, status) || entries[0].Links[0].URL != r.site.URL+"/roads" {
+			t.Fatalf("change %d, %s: %q, %v", i+1, status, r.feed(ann), err)
+		}
+	}
+	if !strings.Contains(r.model.lastPage, "NEWS US 50 | Closed\n    Before: ") {
+		t.Errorf("the model wasn't told what it said before:\n%s", r.model.lastPage)
+	}
+	// Someone new gets them all, too.
+	bob := r.user("bob")
+	r.followPage(bob, "/roads")
+	r.run(false)
+	if got := r.feed(bob); len(got) != first+3 {
+		t.Errorf("bob gets %q", got)
+	}
+}
+
+// A page that says it hasn't changed was read all the same. If it does that for
+// a week, it isn't new after that.
+func TestUnchangedPage(t *testing.T) {
+	r := newRig(t)
+	r.site.etags = true
+	const notice, more = `<p>NEWS the library is closed until spring.</p>`, `<p>NEWS a second notice, which is new.</p>`
+	body := "<html><head><title>Town</title></head><body><p>" + strings.Repeat(filler, 2) + "</p>" + notice
+	r.site.page("/town", body)
+	ann := r.user("ann")
+	r.followPage(ann, "/town")
+	r.run(false)
+	id := r.sources(ann)[0].ID
+	for range 3 {
+		// Four days go by.
+		saved, readAt, err := r.Store.LivePage(t.Context(), id)
+		if err != nil || readAt == 0 {
+			t.Fatal(readAt, err)
+		}
+		const days = 4 * 24 * 3_600_000
+		saved = strings.ReplaceAll(saved, fmt.Sprintf(`"s":%d`, readAt), fmt.Sprintf(`"s":%d`, readAt-days))
+		if _, err := r.Store.SaveLivePage(t.Context(), id, saved, readAt-days, nil); err != nil {
+			t.Fatal(err)
+		}
+		if run := r.run(false); run.Failed != 0 {
+			t.Fatalf("run: %+v", run)
+		}
+		if _, now, _ := r.Store.LivePage(t.Context(), id); now < readAt {
+			t.Errorf("a page that hasn't changed doesn't count as read")
+		}
+	}
+	if r.model.pages != 1 {
+		t.Errorf("asked %d times about a page that never changed", r.model.pages)
+	}
+	r.site.page("/town", body+more)
+	r.run(false)
+	if strings.Contains(r.model.lastPage, "first time") || strings.Contains(r.model.lastPage, "library") || len(r.feed(ann)) != 2 {
+		t.Errorf("%q, asked:\n%s", r.feed(ann), r.model.lastPage)
 	}
 }
 
@@ -247,7 +480,8 @@ func TestPageSource(t *testing.T) {
 		t.Errorf("asked %d times about an unchanged page", r.model.pages)
 	}
 	// The notice changes in place.
-	set("/town", bridge+strings.Replace(notice, "Friday", "Monday", 1))
+	changed := strings.Replace(notice, "Friday", "Monday", 1)
+	set("/town", bridge+changed)
 	if run := r.run(false); run.Items != 1 || run.Entries != 1 {
 		t.Errorf("changed notice: %+v", run)
 	}
@@ -256,7 +490,7 @@ func TestPageSource(t *testing.T) {
 	}
 
 	// A useless answer loses nothing: the next refresh finds the same news.
-	set("/town", bridge+notice+`<p>NEWS water main breaks on Oak Street.</p>`)
+	set("/town", bridge+changed+`<p>NEWS water main breaks on Oak Street.</p>`)
 	r.model.failPage = true
 	if run := r.run(false); run.Failed != 1 || run.Entries != 0 {
 		t.Errorf("useless answer: %+v", run)

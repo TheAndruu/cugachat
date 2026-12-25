@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"image"
 	"image/color"
 	"image/draw"
@@ -13,6 +14,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"sync"
 
 	xdraw "golang.org/x/image/draw"
 	_ "golang.org/x/image/webp"
@@ -47,21 +49,30 @@ func (s *Service) saveImage(ctx context.Context, rawURL string) (string, error) 
 	return name, os.WriteFile(filepath.Join(s.ImagesDir, name), data, 0o640)
 }
 
-func shrinkImage(data []byte) ([]byte, error) {
+var errImage = errors.New("the picture can't be used")
+
+// shrinking makes pictures wait for each other: a big one takes a few hundred
+// megabytes while it's unpacked.
+var shrinking sync.Mutex
+
+func shrinkImage(data []byte) (small []byte, err error) {
+	defer noPanic(&err, errImage)
 	// Check the size first: a small file can unpack into a huge picture.
 	cfg, _, err := image.DecodeConfig(bytes.NewReader(data))
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("%w: %v", errImage, err)
 	}
 	if cfg.Width < minImageWidth || cfg.Height < minImageHeight {
-		return nil, errors.New("image is too small")
+		return nil, fmt.Errorf("%w: too small", errImage)
 	}
 	if cfg.Width > maxImagePixels/cfg.Height {
-		return nil, errors.New("image is too large")
+		return nil, fmt.Errorf("%w: too large", errImage)
 	}
+	shrinking.Lock()
+	defer shrinking.Unlock()
 	src, _, err := image.Decode(bytes.NewReader(data))
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("%w: %v", errImage, err)
 	}
 	w, h := src.Bounds().Dx(), src.Bounds().Dy()
 	if w > imageWidth {

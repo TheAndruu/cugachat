@@ -1,14 +1,48 @@
 package livewire
 
 import (
+	"bytes"
 	"html"
 	"regexp"
 	"strings"
+	"unicode/utf8"
 
 	xhtml "golang.org/x/net/html"
+	"golang.org/x/net/html/charset"
 )
 
 func unescape(s string) string { return html.UnescapeString(s) }
+
+// toUTF8 converts a page or feed to UTF-8. contentType may name its charset,
+// and so may the page itself, but many name the wrong one. What looks like
+// UTF-8 is taken for it.
+func toUTF8(body []byte, contentType string) []byte {
+	good, bad := 0, 0 // characters beyond ASCII; bytes that aren't UTF-8
+	for rest := body; len(rest) > 0; {
+		r, n := utf8.DecodeRune(rest)
+		switch {
+		case r == utf8.RuneError && n == 1:
+			bad++
+		case n > 1:
+			good++
+		}
+		rest = rest[n:]
+	}
+	switch {
+	case bad == 0 && bytes.IndexByte(body, '\x1b') < 0: // ISO-2022-JP is all ASCII, with escapes
+	case good > bad: // a few stray bytes
+		body = bytes.ToValidUTF8(body, []byte("\ufffd"))
+	default:
+		enc, name, _ := charset.DetermineEncoding(body, contentType)
+		if name == "utf-8" { // it isn't
+			enc, _ = charset.Lookup("windows-1252")
+		}
+		if b, err := enc.NewDecoder().Bytes(body); err == nil {
+			body = b
+		}
+	}
+	return bytes.TrimPrefix(body, []byte("\ufeff"))
+}
 
 var blockTags = map[string]bool{"p": true, "div": true, "br": true, "li": true, "ul": true, "ol": true, "h1": true, "h2": true, "h3": true,
 	"h4": true, "h5": true, "h6": true, "tr": true, "table": true, "blockquote": true, "figure": true, "figcaption": true, "section": true,

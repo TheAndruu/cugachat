@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -76,20 +77,117 @@ type errModelDown struct{ err error }
 func (e *errModelDown) Error() string { return "The model can't be used right now: " + e.err.Error() }
 func (e *errModelDown) Unwrap() error { return e.err }
 
-const maxModelFailures = 3 // in a row
+// errNoAnswer means that the model works, but not for this one question: the
+// provider refuses what's in it, for example, or the answers are of no use.
+type errNoAnswer struct{ err error }
 
-// ask makes one model call, on behalf of a user for the usage records.
-// answerTokens is the room for the answer itself, without any reasoning.
-func (r *refresh) ask(ctx context.Context, userID int64, system, user string, answerTokens int) (string, error) {
-	prov, key, err := r.Chat.Connect(ctx, r.model.Provider)
-	if err != nil {
-		return "", &errModelDown{err}
-	}
+func (e *errNoAnswer) Error() string { return e.err.Error() }
+func (e *errNoAnswer) Unwrap() error { return e.err }
+
+// modelWaits is how long to wait before trying again when the provider has a
+// brief problem. The last one outlasts a limit on requests per minute.
+var modelWaits = []time.Duration{2 * time.Second, 10 * time.Second, time.Minute}
+
+// testQuestion is one that nobody could object to.
+const testQuestion = `This is just a test. Reply with this JSON: {"ok": true}`
+
+// ask asks the model something on behalf of a user, for the usage records.
+// answerTokens is the room for the answer itself, without any reasoning. read
+// takes the answer and says if it's of use; if not, the model gets a second try.
+//
+// If that fails too, or there's no answer, a test question tells what's to
+// blame: the error is an *errNoAnswer if it's this question, and an
+// *errModelDown if it's the model.
+func (r *refresh) ask(ctx context.Context, userID int64, system, user string, answerTokens int, read func(answer string) error) error {
 	select {
 	case r.modelTurns <- struct{}{}:
 		defer func() { <-r.modelTurns }()
 	case <-ctx.Done():
-		return "", ctx.Err()
+		return ctx.Err()
+	}
+	if down := r.down.Load(); down != nil {
+		return down
+	}
+	var res *provider.Result
+	var err error
+	for range 2 {
+		if res, err = r.call(ctx, userID, system, user, answerTokens, modelWaits); err != nil {
+			break
+		}
+		if res.FinishReason == "length" {
+			err = errors.New("the model's answer was cut off")
+		} else if err = read(res.Content); err == nil {
+			return nil
+		}
+	}
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	answered, waits := res != nil, modelWaits
+	if !answered && passing(err) {
+		waits = nil // it had its time
+	}
+	res, broken := r.call(ctx, userID, system, testQuestion, answerTokens, waits)
+	if broken == nil && answered {
+		_, broken = decodeAnswer(res.Content, func(*map[string]any) bool { return true })
+	}
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	if broken == nil {
+		return &errNoAnswer{err}
+	}
+	var down *errModelDown
+	if !errors.As(broken, &down) {
+		down = &errModelDown{broken}
+	}
+	r.down.Store(down)
+	return down
+}
+
+// passing reports whether what went wrong with a request may be over soon: the
+// provider is busy or has a problem, or the connection failed.
+func passing(err error) bool {
+	var down *errModelDown
+	if errors.As(err, &down) {
+		return false
+	}
+	var api *provider.APIError
+	if !errors.As(err, &api) {
+		return true
+	}
+	switch api.Status {
+	case http.StatusRequestTimeout, http.StatusTooEarly, http.StatusTooManyRequests:
+		return true
+	}
+	return api.Status >= 500 || api.Status < 400 // the latter broke off in the middle
+}
+
+// call makes a request, and makes it again after each of the waits as long as
+// the problem looks like a passing one.
+func (r *refresh) call(ctx context.Context, userID int64, system, user string, answerTokens int, waits []time.Duration) (*provider.Result, error) {
+	for {
+		start := time.Now()
+		res, err := r.request(ctx, userID, system, user, answerTokens)
+		// If it took this long to fail, it isn't about to work.
+		if err == nil || ctx.Err() != nil || !passing(err) || time.Since(start) > time.Minute || len(waits) == 0 {
+			return res, err
+		}
+		r.Log.Warn("live wire: the model didn't answer, trying again", "model", r.model.Name, "in", waits[0], "err", err)
+		select {
+		case <-time.After(waits[0]):
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+		waits = waits[1:]
+	}
+}
+
+// request makes a single request.
+func (r *refresh) request(ctx context.Context, userID int64, system, user string, answerTokens int) (*provider.Result, error) {
+	prov, key, err := r.Chat.Connect(ctx, r.model.Provider)
+	if err != nil {
+		return nil, &errModelDown{err}
 	}
 	effort := r.model.EffortFor(r.sys.LiveEffort)
 	timeout := 3 * time.Minute
@@ -118,23 +216,9 @@ func (r *refresh) ask(ctx context.Context, userID int64, system, user string, an
 		r.Chat.RecordUsage(userID, r.model, "live", *res.Usage)
 	}
 	if err != nil {
-		var api *provider.APIError
-		if errors.As(err, &api) {
-			switch api.Status {
-			case http.StatusUnauthorized, http.StatusPaymentRequired, http.StatusForbidden, http.StatusNotFound:
-				return "", &errModelDown{err}
-			}
-		}
-		if n := r.modelFailures.Add(1); n >= maxModelFailures && ctx.Err() != context.Canceled {
-			return "", &errModelDown{err}
-		}
-		return "", err
+		return nil, err
 	}
-	r.modelFailures.Store(0)
-	if res.FinishReason == "length" {
-		return "", errors.New("the model's answer was cut off")
-	}
-	return res.Content, nil
+	return res, nil
 }
 
 var thinkRe = regexp.MustCompile(`(?s)<think>.*?</think>`)
@@ -167,10 +251,17 @@ type candidate struct {
 type sorted struct {
 	stories [][]*candidate
 	dropped []*candidate // excluded topics and ads
+	failed  []*candidate // the model couldn't deal with these
+	err     error        // why, for the last of them
 }
 
-// sort asks the model to sort a person's items. Items it leaves out, or that
-// couldn't be sorted, are in neither list, so they're tried again next time.
+// maxStuck is how often in a row a list may be split because the model can't
+// deal with it. It takes 8 times to get from the longest list to a single item.
+const maxStuck = 12
+
+// sort asks the model to sort a person's items. If it can't deal with a list,
+// or names nothing on it, it gets each half by itself, and so on. That way, one
+// item it won't touch doesn't keep out the others.
 func (r *refresh) sort(ctx context.Context, userID int64, excludes []string, items []*candidate) (sorted, error) {
 	var out sorted
 	size := maxSortItems
@@ -178,26 +269,40 @@ func (r *refresh) sort(ctx context.Context, userID int64, excludes []string, ite
 		// About 130 tokens each, using at most half of a small context.
 		size = max(5, min(size, n/2/130))
 	}
-	for len(items) > 0 {
-		batch := items[:min(size, len(items))]
-		items = items[len(batch):]
-		// A second try gets just the items the first one missed.
-		for try := 0; try < 2 && len(batch) > 0; try++ {
-			answer, err := r.ask(ctx, userID, sortPrompt, sortRequest(excludes, batch), 200+12*len(batch))
+	var todo [][]*candidate
+	for _, list := range r.apart(items) {
+		todo = slices.AppendSeq(todo, slices.Chunk(list, size))
+	}
+	for stuck := 0; len(todo) > 0; {
+		batch := todo[0]
+		todo = todo[1:]
+		var s sorted
+		var rest []*candidate
+		err := r.ask(ctx, userID, sortPrompt, sortRequest(excludes, batch), 200+12*len(batch), func(answer string) (err error) {
+			s, rest, err = parseSorted(answer, batch, len(excludes) > 0)
+			return err
+		})
+		var none *errNoAnswer
+		switch {
+		case err != nil && !errors.As(err, &none):
+			return out, err
+		case err == nil && len(rest) < len(batch):
+			stuck = 0
+			out.stories = append(out.stories, s.stories...)
+			out.dropped = append(out.dropped, s.dropped...)
+			if len(rest) > 0 {
+				todo = append(todo, rest)
+			}
+		case len(batch) > 1 && stuck < maxStuck:
+			stuck++
+			half := len(batch) / 2
+			todo = append([][]*candidate{batch[:half], batch[half:]}, todo...)
+		default:
 			if err == nil {
-				var s sorted
-				if s, batch, err = parseSorted(answer, batch, len(excludes) > 0); err == nil {
-					out.stories = append(out.stories, s.stories...)
-					out.dropped = append(out.dropped, s.dropped...)
-				}
+				err = errors.New("the model left them out of its answers")
 			}
-			if err != nil {
-				var down *errModelDown
-				if errors.As(err, &down) || ctx.Err() != nil {
-					return out, err
-				}
-				r.Log.Warn("live wire: sorting failed", "model", r.model.Name, "items", len(batch), "err", err)
-			}
+			out.failed, out.err = append(out.failed, batch...), err
+			r.Log.Warn("live wire: sorting failed", "model", r.model.Name, "items", len(batch), "err", err)
 		}
 	}
 	return out, nil
@@ -222,12 +327,15 @@ func sortRequest(excludes []string, items []*candidate) string {
 	return b.String()
 }
 
-// num is an item number: some models write them as strings.
+// num is an item number: some models write them as strings. Whatever isn't a
+// number counts as 0, which is none: one odd value isn't worth losing the rest
+// of the answer.
 type num int
 
 func (n *num) UnmarshalJSON(b []byte) error {
-	_, err := fmt.Sscanf(strings.Trim(string(b), `"[] `), "%d", (*int)(n))
-	return err
+	*n = 0
+	_, _ = fmt.Sscanf(strings.Trim(string(b), `"[] `), "%d", (*int)(n))
+	return nil
 }
 
 // group is a story's item numbers; a lone one may come without its brackets.
@@ -249,13 +357,16 @@ func (g *group) UnmarshalJSON(b []byte) error {
 // rest is the items it didn't name.
 func parseSorted(answer string, items []*candidate, hasExcludes bool) (out sorted, rest []*candidate, err error) {
 	type reply struct {
-		Stories  []group `json:"stories"`
-		Excluded []num   `json:"excluded"`
-		Ads      []num   `json:"ads"`
+		Stories  *[]group `json:"stories"`
+		Excluded group    `json:"excluded"`
+		Ads      group    `json:"ads"`
 	}
-	v, err := decodeAnswer(answer, func(v *reply) bool { return len(v.Stories)+len(v.Excluded)+len(v.Ads) > 0 })
+	v, err := decodeAnswer(answer, func(v *reply) bool { return v.Stories != nil || len(v.Excluded)+len(v.Ads) > 0 })
 	if err != nil {
 		return out, items, err
+	}
+	if v.Stories == nil {
+		v.Stories = &[]group{}
 	}
 	used := make([]bool, len(items))
 	take := func(n num) *candidate {
@@ -275,7 +386,7 @@ func parseSorted(answer string, items []*candidate, hasExcludes bool) (out sorte
 			out.dropped = append(out.dropped, c)
 		}
 	}
-	for _, g := range v.Stories {
+	for _, g := range *v.Stories {
 		var story []*candidate
 		for _, n := range g {
 			if c := take(n); c != nil {
@@ -328,28 +439,27 @@ type writeup struct {
 }
 
 // write asks the model for a story's entry.
-func (r *refresh) write(ctx context.Context, userID int64, story []*candidate) (*writeup, error) {
+func (r *refresh) write(ctx context.Context, userID int64, story []*candidate) (w *writeup, err error) {
 	budget := maxStoryChars
 	if n := r.model.ContextLength; n > 0 {
 		budget = min(budget, n/2*4) // ≈4 characters per token
 	}
-	req := writeRequest(story, budget)
-	var last error
-	for try := 0; try < 2; try++ {
-		answer, err := r.ask(ctx, userID, writePrompt, req, 1200)
-		if err == nil {
-			var w *writeup
-			if w, err = parseWriteup(answer); err == nil {
-				return w, nil
-			}
-		}
-		last = err
-		var down *errModelDown
-		if errors.As(err, &down) || ctx.Err() != nil {
+	parts := [][]*candidate{story}
+	if half := len(story) / 2; half > 0 {
+		// If the problem is one of several articles, there's a half without it.
+		parts = append(parts, story[:half], story[half:])
+	}
+	for _, part := range parts {
+		err = r.ask(ctx, userID, writePrompt, writeRequest(part, budget), 1200, func(answer string) (err error) {
+			w, err = parseWriteup(answer)
+			return err
+		})
+		var none *errNoAnswer
+		if !errors.As(err, &none) {
 			break
 		}
 	}
-	return nil, last
+	return w, err
 }
 
 func writeRequest(story []*candidate, budget int) string {

@@ -17,15 +17,15 @@
   let top: HTMLDivElement | undefined = $state();
   let settings: ReturnType<typeof LiveSettingsSheet> | undefined = $state();
 
-  async function load() {
+  async function load(quiet = false) {
     try {
       feed = await api.get<LiveFeed>('/api/live');
       failed = '';
       app.liveUnread = 0;
       if (feed.entries.length) await api.post('/api/live/opened');
     } catch (e) {
-      if (feed) app.error(e);
-      else failed = e instanceof Error ? e.message : String(e);
+      if (!feed) failed = e instanceof Error ? e.message : String(e);
+      else if (!quiet) app.error(e);
     }
   }
   if (app.config?.live_enabled) load();
@@ -59,8 +59,10 @@
 
   // Someone waiting for their first stories sees them arrive.
   $effect(() => {
-    if (!feed?.status.running || feed.entries.length) return;
-    const t = setInterval(() => document.visibilityState === 'visible' && load(), 10_000);
+    if (!feed?.following || feed.entries.length) return;
+    const look = () => document.visibilityState === 'visible' && load(true);
+    if (app.liveUnread) look(); // they're here
+    const t = setInterval(look, feed.status.running ? 10_000 : 60_000);
     return () => clearInterval(t);
   });
 
@@ -107,7 +109,7 @@
   {:else if failed}
     <div class="flex flex-col items-center gap-3 py-16 text-center text-muted">
       <p>{failed}</p>
-      <button class="btn-outline" onclick={load}>Try again</button>
+      <button class="btn-outline" onclick={() => load()}>Try again</button>
     </div>
   {:else if !feed}
     <p class="py-16 text-center text-muted">Loading…</p>

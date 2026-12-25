@@ -3,6 +3,7 @@ package livewire
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -12,6 +13,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -41,6 +43,15 @@ type fakeModel struct {
 	pages         int    // how many times it was asked what's new on a page
 	lastPage      string
 	failPage      bool // answer nonsense about pages
+	fail          func(system, user string) error
+	calls         int
+	lastWrite     string
+}
+
+func init() {
+	for i := range modelWaits {
+		modelWaits[i] = time.Millisecond
+	}
 }
 
 func (f *fakeModel) Info() provider.Info { return provider.Info{ID: "deepinfra", Name: "Fake"} }
@@ -57,13 +68,23 @@ var (
 func (f *fakeModel) ChatStream(_ context.Context, _ string, req provider.ChatRequest, _ func(provider.Delta)) (*provider.Result, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	f.calls++
 	if f.err != nil {
 		return nil, f.err
 	}
 	usage := &provider.Usage{PromptTokens: 100, CompletionTokens: 10}
 	user := req.Messages[1].Content.(string)
+	if f.fail != nil {
+		if err := f.fail(req.Messages[0].Content.(string), user); err != nil {
+			return nil, err
+		}
+	}
+	if user == testQuestion {
+		return &provider.Result{Content: `{"ok": true}`, Usage: usage}, nil
+	}
 	if req.Messages[0].Content == writePrompt {
 		f.writes++
+		f.lastWrite = user
 		if f.failWrite != "" && strings.Contains(user, f.failWrite) {
 			return &provider.Result{Content: "Sorry.", Usage: usage}, nil
 		}
@@ -73,6 +94,7 @@ func (f *fakeModel) ChatStream(_ context.Context, _ string, req provider.ChatReq
 	}
 	if req.Messages[0].Content == pagePrompt {
 		// Every passage with "NEWS" is a story, unless its link said that before.
+		// Only a status is news each time.
 		f.pages++
 		f.lastPage = user
 		if f.failPage {
@@ -84,7 +106,7 @@ func (f *fakeModel) ChatStream(_ context.Context, _ string, req provider.ChatReq
 			if m[2] != "" {
 				link = m[1]
 			}
-			if strings.Contains(m[4], "NEWS") {
+			if m[2] != "" && strings.Contains(m[4], "NEWS") && !strings.Contains(m[3], " | ") {
 				continue
 			}
 			stories = append(stories, map[string]any{"headline": "New: " + strings.TrimSpace(strings.Split(m[3], ".")[0]), "passages": []string{m[1]}, "link": link})
@@ -138,15 +160,22 @@ type site struct {
 	texts map[string]string    // headline → the feed\'s own text for it
 	pages map[string]int       // path → status to answer with instead of an article
 	html  map[string]string    // path → a page of its own
+	etags bool                 // pages of their own say if they have changed
+	pic   []byte               // every article's picture; small, as scaling big ones takes long under the race detector
 	hits  map[string]int
 }
 
 const filler = "This is a long enough paragraph of article text for the reader to find, with several sentences in it. It goes on for a while, because short pages are taken for videos and galleries. "
 
+func picture(w, h int) []byte {
+	var b bytes.Buffer
+	png.Encode(&b, image.NewRGBA(image.Rect(0, 0, w, h)))
+	return b.Bytes()
+}
+
 func newSite(t *testing.T) *site {
-	s := &site{feeds: map[string][]string{}, times: map[string]time.Time{}, texts: map[string]string{}, pages: map[string]int{}, html: map[string]string{}, hits: map[string]int{}}
-	var pic bytes.Buffer
-	png.Encode(&pic, image.NewRGBA(image.Rect(0, 0, 1200, 600)))
+	s := &site{feeds: map[string][]string{}, times: map[string]time.Time{}, texts: map[string]string{}, pages: map[string]int{}, html: map[string]string{}, hits: map[string]int{},
+		pic: picture(minImageWidth, minImageHeight)}
 	s.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		s.mu.Lock()
 		defer s.mu.Unlock()
@@ -159,11 +188,18 @@ func newSite(t *testing.T) *site {
 		}
 		if h, ok := s.html[r.URL.Path]; ok {
 			w.Header().Set("Content-Type", "text/html")
+			if etag := fmt.Sprintf(`"%x"`, sha256.Sum256([]byte(h))); s.etags {
+				w.Header().Set("ETag", etag)
+				if r.Header.Get("If-None-Match") == etag {
+					w.WriteHeader(http.StatusNotModified)
+					return
+				}
+			}
 			io.WriteString(w, h)
 			return
 		}
 		if r.URL.Path == "/pic.png" {
-			w.Write(pic.Bytes())
+			w.Write(s.pic)
 			return
 		}
 		if name, ok := strings.CutPrefix(r.URL.Path, "/feed/"); ok {
@@ -206,6 +242,12 @@ func (s *site) set(feed string, headlines ...string) {
 			s.times[h] = time.Now().Add(-5*time.Hour + time.Duration(len(s.times))*time.Minute)
 		}
 	}
+}
+
+func (s *site) page(path, body string) {
+	s.mu.Lock()
+	s.html[path] = body
+	s.mu.Unlock()
 }
 
 func (s *site) answer(path string, code int) {
@@ -279,6 +321,23 @@ func (r *rig) follow(user int64, feed string) {
 	}
 }
 
+func (r *rig) followPage(user int64, path string) {
+	r.t.Helper()
+	if err := r.Store.AddLiveSource(r.t.Context(), user, store.NewLiveSource{URL: r.site.URL + path, Title: path, Page: true}); err != nil {
+		r.t.Fatal(err)
+	}
+}
+
+// sources lists what a person follows, by title.
+func (r *rig) sources(user int64) []*store.LiveSource {
+	r.t.Helper()
+	list, err := r.Store.LiveSourcesFor(r.t.Context(), user)
+	if err != nil {
+		r.t.Fatal(err)
+	}
+	return list
+}
+
 func (r *rig) run(manual bool) *store.LiveRun {
 	r.t.Helper()
 	r.refresh(r.t.Context(), manual)
@@ -312,6 +371,7 @@ func (r *rig) wantFeed(user int64, want ...string) {
 
 func TestRefresh(t *testing.T) {
 	r := newRig(t)
+	r.site.pic = picture(1200, 600)
 	r.site.set("wire", "Big event-storm damage", "Council meets")
 	r.site.set("post", "Storm event-storm hits", "Man charged crime", "Buy this [ad]", "Council meets") // the last is the same article
 	ann, bob := r.user("ann", "post", "wire"), r.user("bob", "wire")
@@ -455,6 +515,171 @@ func TestModelTrouble(t *testing.T) {
 	r.wantFeed(ann, "Four/1", "Five/1", "Two/1", "Three/1", "One/1")
 }
 
+// numbered makes up headlines.
+func numbered(name string, n int) (out []string) {
+	for i := range n {
+		out = append(out, fmt.Sprintf("%s %d", name, i+1))
+	}
+	return out
+}
+
+// Providers refuse some texts. That's about one story, not about the model.
+func TestRefusedStories(t *testing.T) {
+	for _, status := range []int{400, 403} {
+		for name, refuses := range map[string]func(system string) bool{
+			"writing": func(system string) bool { return system == writePrompt },
+			"sorting": func(system string) bool { return system == sortPrompt },
+		} {
+			r := newRig(t)
+			r.model.fail = func(system, user string) error {
+				if refuses(system) && strings.Contains(user, "Flagged") {
+					return &provider.APIError{Status: status, Message: "flagged by moderation"}
+				}
+				return nil
+			}
+			r.settings(func(s *store.SystemSettings) { s.LiveItemCap = 50 })
+			list := numbered("Story", 25)
+			r.site.set("wire", slices.Insert(slices.Clone(list), 17, "Flagged")...)
+			r.site.set("sports", "Match")
+			ann, bob := r.user("ann", "wire"), r.user("bob", "sports")
+			run := r.run(false)
+			if got := r.feed(ann); len(got) != len(list) || slices.Contains(got, "Flagged/1") || run.Error != "" {
+				t.Fatalf("%d while %s: ann has %d stories of %d, error %q", status, name, len(got), len(list), run.Error)
+			}
+			r.wantFeed(bob, "Match/1")
+
+			// It's tried again, but not forever. If there's nothing else, that's
+			// worth telling the admin.
+			if run := r.run(false); !strings.Contains(run.Error, "flagged by moderation") {
+				t.Errorf("%d while %s, nothing else to do: %q", status, name, run.Error)
+			}
+			r.run(false)
+			calls := r.model.calls
+			if run := r.run(false); r.model.calls != calls || run.Error != "" {
+				t.Errorf("%d while %s, after %d refreshes: %d more calls, %q", status, name, maxTries, r.model.calls-calls, run.Error)
+			}
+		}
+	}
+	// People who follow the same things don't each pay for the same failure.
+	var calls [2]int
+	for i, names := range [][]string{{"ann"}, {"ann", "bob", "cat"}} {
+		r := newRig(t)
+		r.model.failWrite = "Flagged"
+		r.site.set("wire", "Flagged", "Story")
+		for _, name := range names {
+			r.user(name, "wire")
+		}
+		r.run(false)
+		calls[i] = r.model.writes
+	}
+	if calls[0] != calls[1] {
+		t.Errorf("%d requests to write for one person, %d for three", calls[0], calls[1])
+	}
+	// A story with several articles can do without one of them.
+	r := newRig(t)
+	r.model.fail = func(system, user string) error {
+		if system == writePrompt && strings.Contains(user, "Flagged") {
+			return &provider.APIError{Status: 403, Message: "flagged by moderation"}
+		}
+		return nil
+	}
+	r.site.set("wire", "Big event-storm", "Flagged event-storm")
+	ann := r.user("ann", "wire")
+	r.run(false)
+	r.wantFeed(ann, "Big event-storm/2")
+}
+
+// A provider that's busy for a moment doesn't cost anyone their news.
+func TestBriefTrouble(t *testing.T) {
+	for _, err := range []error{&provider.APIError{Status: 503, Message: "busy"}, &provider.APIError{Status: 429, Message: "slow down"},
+		&provider.APIError{Status: 200, Message: "stopped in the middle"}, io.ErrUnexpectedEOF} {
+		r := newRig(t)
+		failed := 0
+		r.model.fail = func(system, _ string) error {
+			if system == writePrompt && failed < 3 {
+				failed++
+				return err
+			}
+			return nil
+		}
+		var users []int64
+		for _, name := range []string{"ann", "bob", "cat"} {
+			r.site.set(name, numbered(name, 8)...)
+			users = append(users, r.user(name, name))
+		}
+		run := r.run(false)
+		for _, u := range users {
+			if n := len(r.feed(u)); n != 8 || run.Error != "" {
+				t.Errorf("%v: %d of 8 stories, error %q", err, n, run.Error)
+			}
+		}
+	}
+}
+
+// If the model is down, the refresh stops soon and says why. Nobody's sources
+// or stories get the blame.
+func TestModelDown(t *testing.T) {
+	for _, err := range []error{&provider.APIError{Status: 503, Message: "out of order"}, &provider.APIError{Status: 402, Message: "out of order"},
+		&provider.APIError{Status: 404, Message: "out of order"}, errors.New("out of order")} {
+		r := newRig(t)
+		r.site.html["/town"] = "<html><body><p>" + strings.Repeat(filler, 2) + "</p><p>NEWS the bridge is closed.</p></body></html>"
+		ann := r.user("ann")
+		r.followPage(ann, "/town")
+		r.model.err = err
+		for range maxTries + 1 {
+			if run := r.run(false); !strings.Contains(run.Error, "can't be used right now") || !strings.Contains(run.Error, "out of order") || run.Failed != 0 {
+				t.Fatalf("%v: %+v", err, run)
+			}
+		}
+		if s := r.sources(ann)[0]; s.Error != "" || s.RetryAt != 0 {
+			t.Errorf("%v: the page is blamed: %+v", err, s)
+		}
+		// It goes down in the middle of writing many stories.
+		r.model.err = nil
+		r.model.fail = func(system, user string) error {
+			if system == writePrompt || user == testQuestion {
+				return err
+			}
+			return nil
+		}
+		r.site.set("wire", numbered("Story", 12)...)
+		r.follow(ann, "wire")
+		for range maxTries + 1 {
+			before := r.model.calls
+			if run := r.run(false); !strings.Contains(run.Error, "out of order") || r.model.calls-before > 40 {
+				t.Fatalf("%v, while writing: %d calls, %+v", err, r.model.calls-before, run)
+			}
+		}
+		r.model.fail = nil
+		if run := r.run(false); run.Error != "" || len(r.feed(ann)) != 13 {
+			t.Errorf("%v: %d stories after it was over, %+v", err, len(r.feed(ann)), run)
+		}
+	}
+}
+
+// A model that only answers nonsense is reported too, and isn't asked forever.
+func TestUselessModel(t *testing.T) {
+	r := newRig(t)
+	r.model.failWrite = "Story"
+	r.site.set("wire", numbered("Story", 5)...)
+	ann := r.user("ann", "wire")
+	if run := r.run(false); !strings.Contains(run.Error, "couldn't deal with: 5") || !strings.Contains(run.Error, "format") {
+		t.Errorf("run: %+v", run)
+	}
+	for range maxTries {
+		r.run(false)
+	}
+	calls := r.model.calls
+	if r.run(false); r.model.calls != calls {
+		t.Errorf("still asked %d times", r.model.calls-calls)
+	}
+	// New stories get their chance.
+	r.model.failWrite = ""
+	r.site.set("wire", "Fresh", "Story 1")
+	r.run(false)
+	r.wantFeed(ann, "Fresh/1")
+}
+
 func TestBrokenSourceBacksOff(t *testing.T) {
 	r := newRig(t)
 	r.site.set("wire", "One")
@@ -516,6 +741,150 @@ func TestWebPageInsteadOfFeed(t *testing.T) {
 	r.site.set("wire", "Two", "One")
 	r.run(false)
 	r.wantFeed(ann, "Two/1", "One/1")
+}
+
+// In some feeds, every item links to the same page. They're stories of their
+// own all the same, told by the feed and not by everything on that page.
+func TestFeedWithOneLink(t *testing.T) {
+	r := newRig(t)
+	alerts := func(from, to int) {
+		var b strings.Builder
+		for i := to; i >= from; i-- {
+			fmt.Fprintf(&b, `<item><title>Line %d is late</title><link>/alerts</link><description>Line %d has a delay.</description></item>`, i, i)
+		}
+		r.site.page("/alerts.xml", "<rss><channel><title>Alerts</title><link>/</link>"+b.String()+"</channel></rss>")
+	}
+	r.site.page("/alerts", "<html><body><article><p>"+strings.Repeat(filler, 4)+"Everything about every line.</p></article></body></html>")
+	ann := r.user("ann")
+	if err := r.Store.AddLiveSource(t.Context(), ann, store.NewLiveSource{URL: r.site.URL + "/alerts.xml", Title: "Alerts"}); err != nil {
+		t.Fatal(err)
+	}
+	alerts(1, 3)
+	r.run(false)
+	if got := r.feed(ann); len(got) != 3 {
+		t.Fatalf("feed = %q", got)
+	}
+	if !strings.Contains(r.model.lastWrite, "has a delay.") || strings.Contains(r.model.lastWrite, "every line") || r.site.hits["/alerts"] != 0 {
+		t.Errorf("written from:\n%s", r.model.lastWrite)
+	}
+	alerts(2, 6)
+	r.run(false)
+	if got := r.feed(ann); len(got) != 6 {
+		t.Errorf("feed = %q", got)
+	}
+	r.run(false)
+	if got := r.feed(ann); len(got) != 6 {
+		t.Errorf("the same feed again: %q", got)
+	}
+}
+
+func TestLargeFeed(t *testing.T) {
+	r := newRig(t)
+	r.site.texts["Big"] = strings.Repeat(filler, 8<<20/len(filler))
+	r.site.set("wire", "Big", "Small")
+	ann := r.user("ann", "wire")
+	if run := r.run(false); run.Failed != 0 {
+		t.Errorf("run: %+v, %q", run, r.sources(ann)[0].Error)
+	}
+	r.wantFeed(ann, "Big/1", "Small/1")
+}
+
+// One article's date must not take the server down.
+func TestUnreadableDate(t *testing.T) {
+	r := newRig(t)
+	r.site.set("wire", "Fine", "Odd")
+	for _, date := range []string{"2026-12-24 10:05:03.0000000000", "2026-12-24T10:05:03.1234567890"} {
+		r.site.page("/Odd", `<html><head><meta property="article:published_time" content="`+date+`"></head><body><article><p>`+strings.Repeat(filler, 4)+`</p></article></body></html>`)
+		a, err := readArticle(t.Context(), r.Fetcher, r.site.URL+"/Odd")
+		if err != nil || len(a.Text) < minArticleChars || !a.Published.IsZero() {
+			t.Errorf("%s: %+v, %v", date, a, err)
+		}
+	}
+	if _, err := r.Probe(t.Context(), r.site.URL+"/feed/wire"); err != nil {
+		t.Error(err)
+	}
+	ann := r.user("ann", "wire")
+	r.run(false)
+	r.wantFeed(ann, "Fine/1", "Odd/1")
+	// Whatever else the libraries panic on is an error like any other.
+	err := func() (err error) {
+		defer noPanic(&err, errNoText)
+		panic("no")
+	}()
+	if err != errNoText {
+		t.Errorf("a panic became %v", err)
+	}
+}
+
+// Someone removes a source while it's being read. Nobody gets its stories.
+func TestSourceRemovedWhileRead(t *testing.T) {
+	r := newRig(t)
+	reading, removed := make(chan bool), make(chan bool)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		reading <- true
+		<-removed
+		io.WriteString(w, `<rss><channel><title>Support group</title><item><title>Private</title><link>/a</link></item></channel></rss>`)
+	}))
+	defer srv.Close()
+	r.site.set("sports", "Match")
+	ann, bob := r.user("ann"), r.user("bob")
+	if err := r.Store.AddLiveSource(t.Context(), ann, store.NewLiveSource{URL: srv.URL, Title: "Support group"}); err != nil {
+		t.Fatal(err)
+	}
+	go func() {
+		<-reading
+		r.Store.UnfollowLiveSource(context.Background(), ann, 1)
+		r.Store.AddLiveSource(context.Background(), bob, store.NewLiveSource{URL: r.site.URL + "/feed/sports", Title: "sports"})
+		close(removed)
+	}()
+	if run := r.run(false); run.Failed != 0 || run.Items != 0 || run.Error != "" {
+		t.Errorf("run: %+v", run)
+	}
+	r.wantFeed(bob)
+	r.run(false)
+	r.wantFeed(bob, "Match/1")
+}
+
+// Admins can read the server's log, but not what people follow.
+func TestLogKeepsSourcesPrivate(t *testing.T) {
+	r := newRig(t)
+	var log bytes.Buffer
+	r.Log = slog.New(slog.NewTextHandler(&log, &slog.HandlerOptions{Level: slog.LevelDebug}))
+	closed := httptest.NewServer(nil)
+	closed.Close()
+	r.site.set("wire", "One")
+	r.site.answer("/One", -1)
+	r.site.answer("/feed/hangs-up", -1)
+	r.site.answer("/feed/forbidden", 403)
+	r.site.page("/feed/web-page", "<html><body>Private</body></html>")
+	ann := r.user("ann", "wire", "hangs-up", "forbidden", "web-page")
+	for _, u := range []string{closed.URL + "/private", "https://private-group.invalid/feed", "https://127.0.0.1:1/private"} {
+		if err := r.Store.AddLiveSource(t.Context(), ann, store.NewLiveSource{URL: u, Title: "Private"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if run := r.run(false); run.Failed != 6 {
+		t.Errorf("run: %+v", run)
+	}
+	for _, private := range []string{"127.0.0.1", "private", "Private", "hangs-up", "forbidden\"", "web-page", "One"} {
+		if strings.Contains(log.String(), private) {
+			t.Errorf("the log has %q:\n%s", private, log.String())
+		}
+	}
+	if n := strings.Count(log.String(), "source failed"); n != 6 {
+		t.Errorf("%d failures in the log:\n%s", n, log.String())
+	}
+	// Certificates name the site they're for.
+	secure := httptest.NewTLSServer(http.NotFoundHandler())
+	defer secure.Close()
+	_, err := http.Get(secure.URL)
+	timeout := &url.Error{Op: "Get", URL: "https://private.example", Err: context.DeadlineExceeded}
+	odd := fmt.Errorf("https://private.example: %w", &json.SyntaxError{})
+	for err, want := range map[error]string{err: "certificate", timeout: "too long", odd: "*json.SyntaxError", fmt.Errorf("x: %w", errPageEmpty): errPageEmpty.Error()} {
+		if got := withoutAddress(err); !strings.Contains(got, want) || strings.Contains(got, "private") || strings.Contains(got, "127.0.0.1") {
+			t.Errorf("%v is logged as %q", err, got)
+		}
+	}
 }
 
 func TestOnlyFollowedSourcesAreRead(t *testing.T) {
@@ -717,6 +1086,41 @@ func TestProbe(t *testing.T) {
 	}
 }
 
+// What's added is what was picked, also if the preview has to be made again.
+func TestConfirm(t *testing.T) {
+	r := newRig(t)
+	r.site.set("main", "One")
+	r.site.set("politics", "Vote")
+	head := func(feeds ...string) string {
+		links := ""
+		for _, f := range feeds {
+			links += `<link rel="alternate" type="application/rss+xml" href="` + f + `">`
+		}
+		return "<html><head>" + links + "</head><body><p>" + strings.Repeat(filler, 4) + "</p></body></html>"
+	}
+	r.site.page("/", head("/feed/main", "/feed/politics"))
+	list, err := r.Probe(t.Context(), r.site.URL+"/")
+	if err != nil || len(list) != 2 {
+		t.Fatalf("%+v, %v", list, err)
+	}
+	picked := list[1].URL
+	for _, restarted := range []bool{false, true} {
+		if restarted {
+			r.probed = nil
+		}
+		if p, err := r.Confirm(t.Context(), picked); err != nil || p.URL != picked || p.Title != "politics" {
+			t.Errorf("restarted %v: %+v, %v", restarted, p, err)
+		}
+	}
+	// An address that leads to another feed by now isn't what was picked.
+	moved := httptest.NewServer(http.RedirectHandler(r.site.URL+"/feed/main", http.StatusFound))
+	defer moved.Close()
+	var refused *RefusedError
+	if p, err := r.Confirm(t.Context(), moved.URL+"/politics"); !errors.As(err, &refused) || !strings.Contains(refused.Reason, "changed") {
+		t.Errorf("another feed: %+v, %v", p, err)
+	}
+}
+
 // Many sites don't advertise their feeds in the way feed readers expect.
 func TestProbeFindsHiddenFeeds(t *testing.T) {
 	r := newRig(t)
@@ -851,4 +1255,18 @@ func TestShrinkImage(t *testing.T) {
 	if cfg, _, _ := image.DecodeConfig(bytes.NewReader(b)); cfg.Width != 400 || cfg.Height != 300 {
 		t.Errorf("a small picture was resized to %dx%d", cfg.Width, cfg.Height)
 	}
+	// Only one is unpacked at a time.
+	shrinking.Lock()
+	done := make(chan bool)
+	go func() {
+		shrinkImage(enc(400, 300))
+		close(done)
+	}()
+	select {
+	case <-done:
+		t.Error("two pictures at once")
+	case <-time.After(50 * time.Millisecond):
+	}
+	shrinking.Unlock()
+	<-done
 }

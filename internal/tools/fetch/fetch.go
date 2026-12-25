@@ -35,7 +35,10 @@ const (
 	MaxOutputChars = 20_000
 )
 
-var ErrBlocked = errors.New("destination is not allowed (private or local network address)")
+var (
+	ErrBlocked  = errors.New("destination is not allowed (private or local network address)")
+	ErrTooLarge = errors.New("page is too large")
+)
 
 var blockedPrefixes = func() []netip.Prefix {
 	var out []netip.Prefix
@@ -201,7 +204,7 @@ func (f *Fetcher) Get(ctx context.Context, rawURL string, header http.Header, ma
 		return nil, fmt.Errorf("fetch failed: %w", err)
 	}
 	if len(body) > maxBytes {
-		return nil, fmt.Errorf("page is larger than %d MB", maxBytes>>20)
+		return nil, fmt.Errorf("%w: more than %d MB", ErrTooLarge, maxBytes>>20)
 	}
 	ct, _, _ := mime.ParseMediaType(resp.Header.Get("Content-Type"))
 	if ct == "" {

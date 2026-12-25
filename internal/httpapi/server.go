@@ -38,6 +38,8 @@ type Server struct {
 
 	setupMu    sync.Mutex
 	setupToken string
+
+	settingsMu sync.Mutex // held while the system settings are changed
 }
 
 // SetSetupToken enables the first-run setup flow with a one-time token.

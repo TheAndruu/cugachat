@@ -65,13 +65,32 @@ func statusErr(err error) error {
 	return err
 }
 
+// noPanic turns a panic into an error. Anything can be on the web, and the
+// libraries that take it apart aren't ready for all of it. This runs in the
+// background, where a panic would bring down the whole server.
+func noPanic(err *error, instead error) {
+	if recover() != nil {
+		*err = instead
+	}
+}
+
+// articleDates says when an article was published and last changed. The parser
+// panics on some dates; the article is fine without them.
+func articleDates(doc *readability.Article) (published, modified time.Time) {
+	defer func() { _ = recover() }()
+	published, _ = doc.PublishedTime()
+	modified, _ = doc.ModifiedTime()
+	return published, modified
+}
+
 // readArticle downloads an article and finds its text and main picture.
-func readArticle(ctx context.Context, f *fetch.Fetcher, rawURL string) (*article, error) {
+func readArticle(ctx context.Context, f *fetch.Fetcher, rawURL string) (a *article, err error) {
+	defer noPanic(&err, errNoText)
 	resp, err := f.Get(ctx, rawURL, nil, maxPageBytes)
 	if err != nil {
 		return nil, statusErr(err)
 	}
-	a := &article{}
+	a = &article{}
 	switch {
 	case resp.Type == "text/html" || resp.Type == "application/xhtml+xml":
 		if lockedRe.Match(resp.Body) {
@@ -82,8 +101,7 @@ func readArticle(ctx context.Context, f *fetch.Fetcher, rawURL string) (*article
 			return nil, errNoText
 		}
 		a.ImageURL = resolve(resp.URL, doc.ImageURL())
-		a.Published, _ = doc.PublishedTime()
-		a.Modified, _ = doc.ModifiedTime()
+		a.Published, a.Modified = articleDates(&doc)
 		var b strings.Builder
 		if doc.Node != nil && doc.RenderText(&b) == nil {
 			a.Text = cleanSpace(b.String())

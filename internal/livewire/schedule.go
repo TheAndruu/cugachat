@@ -34,10 +34,22 @@ func (c schedule) quiet(t time.Time) bool {
 // slots lists the refresh times of the day that starts when the quiet hours
 // end on t's date, offset by days.
 func (c schedule) slots(t time.Time, days int) []time.Time {
-	var out []time.Time
-	for m := 0; m < 24*60; m += int(c.interval.Minutes()) {
-		// As clock times, so they don't move when daylight saving does.
-		s := time.Date(t.Year(), t.Month(), t.Day()+days, c.quietEnd, m, 0, 0, t.Location())
+	// As clock times, so they don't move when daylight saving does.
+	at := func(m int) time.Time {
+		return time.Date(t.Year(), t.Month(), t.Day()+days, c.quietEnd, m, 0, 0, t.Location())
+	}
+	// Clocks that go forward may skip the hour in which the quiet ones end.
+	// For Go, that hour is then the one before.
+	first := at(0)
+	for m := 0; c.quiet(first) && m < 3*60; m += 30 {
+		first = first.Add(30 * time.Minute)
+	}
+	out := []time.Time{first}
+	for m := int(c.interval.Minutes()); m < 24*60; m += int(c.interval.Minutes()) {
+		s := at(m)
+		if !s.After(first) {
+			continue
+		}
 		if c.quiet(s) {
 			break // the rest of the day is quiet too
 		}

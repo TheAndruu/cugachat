@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -447,14 +448,23 @@ func (s *Server) adminGetSettings(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, st)
 }
 
+// adminSetSettings changes the settings that are in the request, and keeps the
+// others: they may have been changed on another page or device since.
 func (s *Server) adminSetSettings(w http.ResponseWriter, r *http.Request) {
+	change := json.RawMessage("{}")
+	if !readJSON(w, r, &change) {
+		return
+	}
+	s.settingsMu.Lock()
+	defer s.settingsMu.Unlock()
 	old, err := s.Store.GetSystemSettings(r.Context())
 	if err != nil {
 		s.internalError(w, r, err)
 		return
 	}
 	st := old
-	if !readJSON(w, r, &st) {
+	if json.Unmarshal(change, &st) != nil {
+		writeError(w, http.StatusBadRequest, "invalid JSON body")
 		return
 	}
 	st.SearxngURL = strings.TrimRight(strings.TrimSpace(st.SearxngURL), "/")

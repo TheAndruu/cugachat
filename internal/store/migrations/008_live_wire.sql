@@ -5,7 +5,7 @@
 -- refresh. suggested = 1 puts it on the admin's list, which everyone can pick
 -- from; the others are private to the people who added them.
 CREATE TABLE live_sources (
-  id            INTEGER PRIMARY KEY,
+  id            INTEGER PRIMARY KEY AUTOINCREMENT, -- never used again: a refresh may still be reading a source that was removed
   url           TEXT    NOT NULL UNIQUE,
   site_url      TEXT    NOT NULL DEFAULT '',
   title         TEXT    NOT NULL,

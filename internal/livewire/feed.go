@@ -2,6 +2,8 @@ package livewire
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/xml"
 	"errors"
 	"io"
@@ -9,10 +11,13 @@ import (
 	"path"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf16"
 
-	"golang.org/x/net/html/charset"
+	"cugachat/internal/store"
 )
 
 // Feed is a parsed RSS or Atom feed.
@@ -44,6 +49,7 @@ type element struct {
 	attrs       []xml.Attr
 	text        strings.Builder
 	kids        []*element
+	at          int // where it starts in its parent's text
 }
 
 func (e *element) attr(name string) string {
@@ -91,39 +97,99 @@ func (e *element) value(names ...string) string {
 
 // deepText includes the text of child elements: Atom allows inline XHTML.
 func (e *element) deepText() string {
+	text := e.text.String()
 	if len(e.kids) == 0 {
-		return e.text.String()
+		return text
 	}
-	parts := []string{e.text.String()}
+	var b strings.Builder
+	done := 0
 	for _, k := range e.kids {
-		parts = append(parts, k.deepText())
+		gap := "\n"
+		if inlineTags[strings.ToLower(k.name)] {
+			gap = ""
+		}
+		b.WriteString(text[done:k.at] + gap + k.deepText() + gap)
+		done = k.at
 	}
-	return strings.Join(parts, " ")
+	b.WriteString(text[done:])
+	return b.String()
 }
 
-const maxFeedDepth = 60
+const (
+	maxFeedDepth = 60
+	maxFeedFlaws = 50 // each can mean going through the whole feed once more
+	maxItemTitle = 300
+)
 
-func parseXML(body []byte) (*element, error) {
-	body = bytes.TrimLeft(bytes.TrimPrefix(body, []byte("\xef\xbb\xbf")), " \t\r\n")
+var (
+	xmlCharsetRe = regexp.MustCompile(`^\s*<\?xml\s[^>]*?\bencoding\s*=\s*["']([\w.:-]+)["']`)
+	charRefRe    = regexp.MustCompile(`&#(x[0-9a-fA-F]+|[0-9]+);`)
+	strayTagRe   = regexp.MustCompile(`<([^A-Za-z_:/!?])`)
+	nextItemRe   = regexp.MustCompile(`<(\w+:)?(item|entry)[\s>]`)
+)
+
+// cleanXML removes what the XML parser would stop at, but feeds have all the
+// same: characters that XML doesn't allow, and a "<" that isn't part of a tag.
+func cleanXML(body []byte) []byte {
+	allowed := func(r rune) bool {
+		return r == '\t' || r == '\n' || r == '\r' || r >= ' ' && r < 0xfffe && !utf16.IsSurrogate(r) || r > 0xffff && r <= unicode.MaxRune
+	}
+	body = bytes.Map(func(r rune) rune {
+		if allowed(r) {
+			return r
+		}
+		return -1
+	}, body)
+	body = charRefRe.ReplaceAllFunc(body, func(ref []byte) []byte {
+		digits, base := string(ref[2:len(ref)-1]), 10
+		if digits[0] == 'x' {
+			digits, base = digits[1:], 16
+		}
+		if n, err := strconv.ParseInt(digits, base, 32); err != nil || !allowed(rune(n)) {
+			return nil
+		}
+		return ref
+	})
+	return strayTagRe.ReplaceAll(body, []byte("&lt;$1"))
+}
+
+func newXMLDecoder(body []byte) *xml.Decoder {
 	d := xml.NewDecoder(bytes.NewReader(body))
 	d.Strict = false
 	d.Entity = xml.HTMLEntity
-	d.CharsetReader = charset.NewReaderLabel
+	d.CharsetReader = func(_ string, r io.Reader) (io.Reader, error) { return r, nil } // it's UTF-8 by now
+	return d
+}
+
+func parseXML(body []byte) (*element, error) {
+	body = bytes.TrimLeft(cleanXML(body), " \t\r\n")
 	root := &element{}
 	stack := []*element{root}
-	for {
+	d := newXMLDecoder(body)
+	for flaws := 0; ; {
+		at := int(d.InputOffset())
 		tok, err := d.Token()
-		if err != nil {
-			// Feeds cut off or broken near the end still have good items.
-			if err != io.EOF && len(root.kids) == 0 {
-				return nil, err
-			}
+		if err == io.EOF {
 			break
+		}
+		if err != nil {
+			// A story that's broken shouldn't hide the ones after it. If there
+			// are none, the feed was cut off, and those before it are fine.
+			next := nextItemRe.FindIndex(body[min(at+1, len(body)):])
+			if flaws++; next == nil || flaws > maxFeedFlaws {
+				break
+			}
+			for len(stack) > 1 && !slices.Contains([]string{"channel", "feed", "RDF"}, stack[len(stack)-1].name) {
+				stack = stack[:len(stack)-1]
+			}
+			body = body[at+1+next[0]:]
+			d = newXMLDecoder(body)
+			continue
 		}
 		top := stack[len(stack)-1]
 		switch t := tok.(type) {
 		case xml.StartElement:
-			e := &element{space: t.Name.Space, name: t.Name.Local, attrs: slices.Clone(t.Attr)}
+			e := &element{space: t.Name.Space, name: t.Name.Local, attrs: slices.Clone(t.Attr), at: top.text.Len()}
 			top.kids = append(top.kids, e)
 			if stack = append(stack, e); len(stack) > maxFeedDepth {
 				return nil, errNotFeed
@@ -145,6 +211,11 @@ func parseXML(body []byte) (*element, error) {
 // ParseFeed reads RSS (0.9x, 1.0 and 2.0) and Atom. base is the feed's
 // address, for resolving relative links.
 func ParseFeed(body []byte, base *url.URL) (*Feed, error) {
+	contentType := ""
+	if m := xmlCharsetRe.FindSubmatch(body); m != nil {
+		contentType = "text/xml; charset=" + string(m[1])
+	}
+	body = toUTF8(body, contentType)
 	// Don't build a tree of a whole web page just to reject it.
 	head := bytes.ToLower(body[:min(len(body), 2048)])
 	if !bytes.Contains(head, []byte("<rss")) && !bytes.Contains(head, []byte("<feed")) && !bytes.Contains(head, []byte("rdf")) {
@@ -229,6 +300,7 @@ func parseItem(e *element, base *url.URL) (FeedItem, bool) {
 			return it, false
 		}
 	}
+	it.Title = shorten(it.Title, maxItemTitle)
 	it.Published = parseDate(e.value("pubDate", "published", "date", "updated", "issued"))
 	it.ImageURL = resolve(itemURL, itemImage(e, htmls))
 	return it, true
@@ -375,4 +447,62 @@ func itemKey(raw string) string {
 		key += "?" + enc
 	}
 	return key
+}
+
+// linkRest is what itemKey leaves out of a link, but may matter if the page
+// has several items: the part after "#", and the parameters with names that
+// aren't only used for tracking.
+func linkRest(raw string) string {
+	u, err := url.Parse(raw)
+	if err != nil {
+		return ""
+	}
+	q := u.Query()
+	return strings.Join([]string{u.Fragment, q.Get("ref"), q.Get("source")}, " ")
+}
+
+// hashKey makes the end of a key for something that a link alone doesn't
+// identify.
+func hashKey(s string) string {
+	sum := sha256.Sum256([]byte(s))
+	return "#" + hex.EncodeToString(sum[:6])
+}
+
+// itemKeys returns the key of each of a feed's items. That's their link, so the
+// same story in two feeds is recognized. But in some feeds, such as those of a
+// changelog or a list of alerts, many items link to the same page. Those are
+// told apart by the rest of the link and their titles.
+//
+// stored is what's known from the same feed, by key: feeds that list just the
+// latest item only show over time that they're of this kind.
+func (f *Feed) itemKeys(feedURL string, stored map[string]store.LiveItem) []string {
+	shared := map[string]bool{itemKey(feedURL): true, itemKey(f.SiteURL): true}
+	for k := range stored {
+		if page, _, found := strings.Cut(k, "#"); found {
+			shared[page] = true
+		}
+	}
+	id := func(it FeedItem) string { return linkRest(it.URL) + "\n" + it.Title }
+	first := map[string]string{}
+	for _, it := range f.Items {
+		k := itemKey(it.URL)
+		if other, found := first[k]; !found {
+			first[k] = id(it)
+		} else if other != id(it) {
+			shared[k] = true
+		}
+		// With the same rest, it's most likely an edited headline.
+		if old, found := stored[k]; found && old.Title != it.Title && linkRest(old.URL) != linkRest(it.URL) {
+			shared[k] = true
+		}
+	}
+	keys := make([]string, len(f.Items))
+	for i, it := range f.Items {
+		keys[i] = itemKey(it.URL)
+		// One that was there before the page got others keeps its key.
+		if old, found := stored[keys[i]]; shared[keys[i]] && (!found || old.Title != it.Title) {
+			keys[i] += hashKey(id(it))
+		}
+	}
+	return keys
 }

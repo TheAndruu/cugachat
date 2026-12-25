@@ -10,15 +10,21 @@ package livewire
 import (
 	"cmp"
 	"context"
+	"crypto/tls"
 	"errors"
+	"fmt"
+	"io"
 	"log/slog"
+	"maps"
 	"math"
+	"net"
 	"net/http"
 	"slices"
 	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"time"
 
 	"cugachat/internal/chat"
@@ -31,8 +37,8 @@ const (
 	// maxRefresh ends a refresh that got stuck. What it wrote is kept, and
 	// the next one carries on.
 	maxRefresh = 3 * time.Hour
-	// maxTries is how often an article that fails to load is tried, one try
-	// per refresh.
+	// maxTries is how often something that fails is tried, once per refresh: an
+	// article that doesn't load, or an item the model can't deal with.
 	maxTries       = 3
 	maxExcerpt     = 500
 	callsHosted    = 4 // to the model, at the same time
@@ -50,6 +56,9 @@ type Service struct {
 	mu      sync.Mutex
 	running bool
 	probed  map[string]probed
+	// trouble counts the refreshes in which the model couldn't deal with an
+	// item, by its key and user ID.
+	trouble map[string]map[int64]int
 	base    context.Context // cancelled at shutdown
 	wg      sync.WaitGroup
 }
@@ -228,13 +237,15 @@ func (s *Service) end() {
 // refresh is one refresh in progress.
 type refresh struct {
 	*Service
-	sys           store.SystemSettings
-	model         *store.Model
-	run           *store.LiveRun
-	manual        bool
-	gate          *fetch.Gate
-	modelTurns    chan struct{}
-	modelFailures atomic.Int32 // in a row
+	sys        store.SystemSettings
+	model      *store.Model
+	run        *store.LiveRun
+	manual     bool
+	gate       *fetch.Gate
+	modelTurns chan struct{}
+	down       atomic.Pointer[errModelDown] // set once the model can't be used
+	failed     int                          // stories that didn't make it because of the model
+	failure    error                        // the last reason why
 
 	mu        sync.Mutex
 	feedTexts map[int64]map[string]string // source → item key → text from the feed
@@ -244,6 +255,7 @@ type refresh struct {
 type written struct {
 	*writeup
 	image string
+	err   error // instead of the rest, if the model couldn't write it
 }
 
 func (s *Service) refresh(ctx context.Context, manual bool) {
@@ -315,6 +327,7 @@ func (r *refresh) do(ctx context.Context) error {
 			return err
 		}
 	}
+	r.forgetTrouble(perUser)
 	ready := r.readArticles(ctx, perUser)
 	for _, u := range users {
 		var items []*candidate
@@ -338,6 +351,11 @@ func (r *refresh) do(ctx context.Context) error {
 		if err := r.Store.SaveLiveRun(ctx, r.run); err != nil {
 			return err
 		}
+	}
+	// A few failures are normal, and tried again. If that's most of it, the
+	// admin should know.
+	if r.failed > 2*r.run.Entries {
+		r.run.Error = fmt.Sprintf("New stories the model couldn't deal with: %d. The last problem: %v.", r.failed, r.failure)
 	}
 	return ctx.Err()
 }
@@ -382,6 +400,9 @@ func (r *refresh) readSource(ctx context.Context, src *store.LiveSource) (int, e
 	if ctx.Err() != nil || errors.As(err, &down) {
 		return n, cmp.Or(ctx.Err(), err) // cut short; not the source's fault
 	}
+	if errors.Is(err, store.ErrNotFound) {
+		return 0, nil // the last person who followed it just removed it
+	}
 	if err != nil {
 		check = store.LiveCheck{ETag: src.ETag, LastModified: src.LastModified, Error: sourceProblem(src, err), Failures: src.Failures + 1}
 		// The first retry is at the next refresh; after that, wait longer
@@ -391,12 +412,45 @@ func (r *refresh) readSource(ctx context.Context, src *store.LiveSource) (int, e
 			wait := time.Duration(math.Min(24*60, float64(r.sys.LiveIntervalMinutes)*math.Pow(2, float64(min(check.Failures-1, 10))))) * time.Minute
 			check.RetryAt = time.Now().Add(wait - 10*time.Minute).UnixMilli()
 		}
-		r.Log.Warn("live wire: source failed", "source", src.ID, "failures", check.Failures, "err", err)
+		r.Log.Warn("live wire: source failed", "source", src.ID, "failures", check.Failures, "err", withoutAddress(err))
 	}
 	if err := r.Store.SaveLiveCheck(ctx, src.ID, check); err != nil {
 		r.Log.Error("live wire: save source", "source", src.ID, "err", err)
 	}
 	return n, err
+}
+
+// withoutAddress describes an error for the log, which admins can read, without
+// giving away what someone follows. Go's network errors name the address.
+func withoutAddress(err error) string {
+	var status *fetch.StatusError
+	var dns *net.DNSError
+	var cert *tls.CertificateVerificationError
+	var timeout net.Error
+	switch {
+	case errors.As(err, &status):
+		return status.Error()
+	case errors.As(err, &dns):
+		return "looking up the site's name failed: " + dns.Err
+	case errors.As(err, &cert):
+		return "the site's certificate isn't valid"
+	case errors.As(err, &timeout) && timeout.Timeout():
+		return "the site took too long to answer"
+	}
+	var no syscall.Errno
+	if errors.As(err, &no) {
+		return no.Error() // such as "connection refused"
+	}
+	for _, known := range []error{errLocked, errNoText, errGone, errOld, errNotFeed, errWebPage, errPageEmpty, errPageNews, errImage, fetch.ErrBlocked,
+		fetch.ErrTooLarge, io.EOF, io.ErrUnexpectedEOF} {
+		if errors.Is(err, known) {
+			return known.Error()
+		}
+	}
+	for next := err; next != nil; next = errors.Unwrap(next) {
+		err = next
+	}
+	return fmt.Sprintf("another problem (%T)", err)
 }
 
 func sourceProblem(src *store.LiveSource, err error) string {
@@ -415,6 +469,8 @@ func sourceProblem(src *store.LiveSource, err error) string {
 		return "The site sent a web page instead of its feed. It may be blocking automated readers, or the feed may be gone."
 	case errors.Is(err, errNotFeed):
 		return "This address no longer has a feed."
+	case errors.Is(err, fetch.ErrTooLarge):
+		return "There's too much at this address to read it."
 	}
 	return "The site couldn't be reached."
 }
@@ -452,12 +508,12 @@ func (r *refresh) getSource(ctx context.Context, src *store.LiveSource, ifChange
 }
 
 func (r *refresh) newFromFeed(ctx context.Context, src *store.LiveSource) (int, store.LiveCheck, error) {
-	// Ask for everything if there's nothing stored to add changes to.
-	have, err := r.Store.HasLiveItems(ctx, src.ID)
+	stored, err := r.Store.LiveItemLinks(ctx, src.ID)
 	if err != nil {
 		return 0, store.LiveCheck{}, err
 	}
-	resp, check, err := r.getSource(ctx, src, have, fetch.MaxBodyBytes)
+	// Ask for everything if there's nothing stored to add changes to.
+	resp, check, err := r.getSource(ctx, src, len(stored) > 0, maxPageBytes)
 	if err != nil || resp.Status == http.StatusNotModified {
 		return 0, check, err
 	}
@@ -471,7 +527,8 @@ func (r *refresh) newFromFeed(ctx context.Context, src *store.LiveSource) (int, 
 	now := time.Now()
 	texts := map[string]string{}
 	var items []store.LiveItem
-	for _, it := range feed.Items {
+	keys := feed.itemKeys(src.URL, stored)
+	for i, it := range feed.Items {
 		undated := it.Published.IsZero()
 		if undated || it.Published.After(now) {
 			it.Published = now
@@ -480,13 +537,18 @@ func (r *refresh) newFromFeed(ctx context.Context, src *store.LiveSource) (int, 
 		if now.Sub(it.Published) > store.LiveRetention {
 			continue
 		}
-		key := itemKey(it.URL)
+		key := keys[i]
 		if _, dup := texts[key]; dup {
 			continue
 		}
 		texts[key] = shorten(it.Text, maxArticleChars)
-		items = append(items, store.LiveItem{Key: key, URL: it.URL, Title: shorten(it.Title, 300),
-			Excerpt: shorten(it.Text, maxExcerpt), ImageURL: it.ImageURL, PublishedAt: it.Published.UnixMilli(), Undated: undated})
+		item := store.LiveItem{Key: key, URL: it.URL, Title: it.Title, Excerpt: shorten(it.Text, maxExcerpt), ImageURL: it.ImageURL,
+			PublishedAt: it.Published.UnixMilli(), Undated: undated}
+		// The page has other items on it, so better go by what the feed says.
+		if strings.Contains(key, "#") {
+			item.Body = texts[key]
+		}
+		items = append(items, item)
 	}
 	r.mu.Lock()
 	r.feedTexts[src.ID] = texts
@@ -607,7 +669,7 @@ func (r *refresh) readItem(ctx context.Context, it *store.LiveItem) *candidate {
 		r.Log.Error("live wire: save item", "err", err)
 	}
 	if !usable {
-		r.Log.Debug("live wire: article skipped", "item", it.ID, "err", err)
+		r.Log.Debug("live wire: article skipped", "item", it.ID, "err", withoutAddress(err))
 		return nil
 	}
 	return c
@@ -619,10 +681,14 @@ func (r *refresh) makeFeed(ctx context.Context, userID int64, items []*candidate
 	if err != nil {
 		return 0, err
 	}
-	s, failure := r.sort(ctx, userID, excludes, items)
+	s, err := r.sort(ctx, userID, excludes, items)
 	var seen []string
 	for _, c := range s.dropped {
 		seen = append(seen, c.Key)
+	}
+	failed := s.failed
+	if len(failed) > 0 {
+		r.failed, r.failure = r.failed+len(failed), s.err
 	}
 
 	entries := make([]*store.LiveEntry, len(s.stories))
@@ -630,7 +696,7 @@ func (r *refresh) makeFeed(ctx context.Context, userID int64, items []*candidate
 	wctx, stop := context.WithCancel(ctx)
 	defer stop()
 	var wg sync.WaitGroup
-	if failure == nil {
+	if err == nil {
 		for i, story := range s.stories {
 			wg.Go(func() {
 				entries[i], errs[i] = r.entry(wctx, userID, story)
@@ -644,21 +710,25 @@ func (r *refresh) makeFeed(ctx context.Context, userID int64, items []*candidate
 	}
 	var done []*store.LiveEntry
 	for i, e := range entries {
-		if e != nil {
+		var down *errModelDown
+		var none *errNoAnswer
+		switch {
+		case e != nil:
 			done = append(done, e)
 			for _, c := range s.stories[i] {
 				seen = append(seen, c.Key)
 			}
-			continue
-		}
-		var down *errModelDown
-		if errors.As(errs[i], &down) {
-			failure = down
-		} else if errs[i] != nil && !errors.Is(errs[i], context.Canceled) {
-			// Its items stay new, so the next refresh tries again.
-			r.Log.Warn("live wire: writing failed", "model", r.model.Name, "err", errs[i])
+		case errors.As(errs[i], &down):
+			err = down
+		case errors.As(errs[i], &none):
+			r.Log.Warn("live wire: writing failed", "model", r.model.Name, "err", none)
+			failed = append(failed, s.stories[i]...)
+			r.failed, r.failure = r.failed+1, none
 		}
 	}
+	// The items that failed stay new, so the next refresh tries again, but not
+	// forever.
+	seen = append(seen, r.giveUp(userID, failed)...)
 	// The last one saved is on top.
 	slices.SortStableFunc(done, func(a, b *store.LiveEntry) int { return int(a.PublishedAt - b.PublishedAt) })
 	// Keep finished work even if the server is shutting down.
@@ -667,7 +737,56 @@ func (r *refresh) makeFeed(ctx context.Context, userID int64, items []*candidate
 	if err := r.Store.SaveLiveEntries(sctx, userID, done, seen); err != nil {
 		return 0, err
 	}
-	return len(done), failure
+	return len(done), err
+}
+
+// apart splits items into those that are fine as far as we know, and those the
+// model couldn't deal with before, for anyone.
+func (s *Service) apart(items []*candidate) [][]*candidate {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var fine, trouble []*candidate
+	for _, c := range items {
+		if s.trouble[c.Key] == nil {
+			fine = append(fine, c)
+		} else {
+			trouble = append(trouble, c)
+		}
+	}
+	return [][]*candidate{fine, trouble}
+}
+
+// giveUp counts another failure for each of someone's items, and returns the
+// keys of those that have had their last try. It's counted per person, as the
+// topics they exclude can be what the model has trouble with.
+func (s *Service) giveUp(userID int64, items []*candidate) (keys []string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.trouble == nil {
+		s.trouble = map[string]map[int64]int{}
+	}
+	for _, c := range items {
+		if s.trouble[c.Key] == nil {
+			s.trouble[c.Key] = map[int64]int{}
+		}
+		if s.trouble[c.Key][userID]++; s.trouble[c.Key][userID] >= maxTries {
+			keys = append(keys, c.Key)
+		}
+	}
+	return keys
+}
+
+// forgetTrouble drops the counts of items that nobody is waiting for any more.
+func (s *Service) forgetTrouble(waiting map[int64][]*store.LiveItem) {
+	keys := map[string]bool{}
+	for _, items := range waiting {
+		for _, it := range items {
+			keys[it.Key] = true
+		}
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	maps.DeleteFunc(s.trouble, func(key string, _ map[int64]int) bool { return !keys[key] })
 }
 
 // entry writes a story, or reuses what was written for someone else who got
@@ -684,14 +803,21 @@ func (r *refresh) entry(ctx context.Context, userID int64, story []*candidate) (
 	w := r.written[key]
 	r.mu.Unlock()
 	if w == nil {
-		text, err := r.write(ctx, userID, story)
-		if err != nil {
-			return nil, err
+		w = &written{}
+		w.writeup, w.err = r.write(ctx, userID, story)
+		var none *errNoAnswer
+		if w.err != nil && !errors.As(w.err, &none) {
+			return nil, w.err
 		}
-		w = &written{text, r.picture(ctx, story)}
+		if w.err == nil {
+			w.image = r.picture(ctx, story)
+		}
 		r.mu.Lock()
 		r.written[key] = w
 		r.mu.Unlock()
+	}
+	if w.err != nil {
+		return nil, w.err
 	}
 	e := &store.LiveEntry{Title: w.Title, Summary: w.Summary, Topics: w.Topics, Image: w.image, PublishedAt: story[0].PublishedAt}
 	for _, c := range story {
@@ -723,7 +849,7 @@ func (r *refresh) picture(ctx context.Context, story []*candidate) string {
 		if err == nil {
 			return name
 		}
-		r.Log.Debug("live wire: picture skipped", "err", err)
+		r.Log.Debug("live wire: picture skipped", "err", withoutAddress(err))
 	}
 	return ""
 }

@@ -123,6 +123,100 @@ func TestLiveSources(t *testing.T) {
 	}
 }
 
+// What one person's sources have been through is nobody else's business, nor a
+// problem for the next one who adds them.
+func TestSharedLiveSource(t *testing.T) {
+	ctx := t.Context()
+	s := newTestStore(t)
+	ann, bob, cat := mustUser(t, s, "ann").ID, mustUser(t, s, "bob").ID, mustUser(t, s, "cat").ID
+	check := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	source := func(user int64) *LiveSource {
+		t.Helper()
+		list, err := s.LiveSourcesFor(ctx, user)
+		if err != nil || len(list) != 1 {
+			t.Fatalf("sources: %v, %v", liveTitles(list), err)
+		}
+		return list[0]
+	}
+	src := NewLiveSource{URL: "https://a.example/feed", Title: "A"}
+	broken := LiveCheck{ETag: "x", Error: "It's down.", Failures: 5, RetryAt: now() + 1e9}
+	check(s.AddLiveSource(ctx, ann, src))
+	check(s.SaveLiveCheck(ctx, source(ann).ID, broken))
+	if a := source(ann); a.CheckedAt == 0 || a.Error == "" || a.RetryAt == 0 {
+		t.Errorf("ann doesn't see the problem: %+v", a)
+	}
+
+	// Bob's preview of it has just worked.
+	time.Sleep(2 * time.Millisecond)
+	check(s.AddLiveSource(ctx, bob, src))
+	if b := source(bob); b.CheckedAt != 0 || b.Error != "" || b.RetryAt != 0 || b.Failures != 0 || b.ETag != "x" {
+		t.Errorf("bob's new source: %+v", b)
+	}
+	// If it's a page now, or a feed, there's nothing to compare it with.
+	src.Page = true
+	check(s.AddLiveSource(ctx, bob, src))
+	if b := source(bob); !b.Page || b.ETag != "" {
+		t.Errorf("bob's source is a page: %+v", b)
+	}
+
+	// The admin suggests it. Cat isn't told that others follow it, but if it's
+	// broken, the next refresh finds out if it still is.
+	check(s.SuggestLiveSource(ctx, src))
+	check(s.SaveLiveCheck(ctx, source(ann).ID, broken))
+	time.Sleep(2 * time.Millisecond)
+	if c := source(cat); c.Following || c.CheckedAt != 0 || c.Error != "" || c.RetryAt != 0 {
+		t.Errorf("before following: %+v", c)
+	}
+	check(s.FollowSuggestedLiveSource(ctx, cat, source(cat).ID))
+	if c := source(cat); !c.Following || c.CheckedAt != 0 || c.Error != "" || c.RetryAt != 0 {
+		t.Errorf("after following: %+v", c)
+	}
+	if a := source(ann); a.Error == "" || a.RetryAt != 0 {
+		t.Errorf("ann's source: %+v", a)
+	}
+}
+
+// A refresh may finish reading a source that's gone by then. What it found
+// belongs to nobody, least of all to the next source.
+func TestRemovedLiveSource(t *testing.T) {
+	ctx := t.Context()
+	s := newTestStore(t)
+	ann, bob := mustUser(t, s, "ann").ID, mustUser(t, s, "bob").ID
+	add := func(user int64, name string) int64 {
+		t.Helper()
+		if err := s.AddLiveSource(ctx, user, NewLiveSource{URL: "https://" + name, Title: name}); err != nil {
+			t.Fatal(err)
+		}
+		list, err := s.LiveSourcesFor(ctx, user)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return list[0].ID
+	}
+	private := add(ann, "support-group.example")
+	if err := s.UnfollowLiveSource(ctx, ann, private); err != nil {
+		t.Fatal(err)
+	}
+	if id := add(bob, "sports.example"); id == private {
+		t.Errorf("source %d was used again", id)
+	}
+	items := []LiveItem{{Key: "k", URL: "https://support-group.example/k", Title: "Private", PublishedAt: now()}}
+	if n, err := s.SaveLiveItems(ctx, private, items); n != 0 || !errors.Is(err, ErrNotFound) {
+		t.Errorf("saved %d items, %v", n, err)
+	}
+	if n, err := s.SaveLivePage(ctx, private, "[]", now(), items); n != 0 || !errors.Is(err, ErrNotFound) {
+		t.Errorf("saved a page with %d items, %v", n, err)
+	}
+	if list, err := s.LiveCandidates(ctx, bob); len(list) != 0 || err != nil {
+		t.Errorf("bob gets %+v, %v", list, err)
+	}
+}
+
 func TestLiveFeedAndPruning(t *testing.T) {
 	ctx := t.Context()
 	s := newTestStore(t)

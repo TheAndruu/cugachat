@@ -68,10 +68,14 @@ func (s *Store) liveSources(ctx context.Context, q string, args ...any) ([]*Live
 }
 
 // LiveSourcesFor lists what a person can see: the admin's suggestions and the
-// sources they follow. It never includes what other people added.
+// sources they follow. It never includes what other people added. How the last
+// check went is left out if they didn't follow the source at the time: that
+// would tell them that someone else does.
 func (s *Store) LiveSourcesFor(ctx context.Context, userID int64) ([]*LiveSource, error) {
-	return s.liveSources(ctx, `SELECT `+liveSourceCols+`, u.user_id IS NOT NULL FROM live_sources s
-		LEFT JOIN live_subscriptions u ON u.source_id = s.id AND u.user_id = ?
+	return s.liveSources(ctx, `SELECT s.id, s.url, s.site_url, s.title, s.page, s.suggested, s.etag, s.last_modified,
+			IIF(s.checked_at >= u.created_at, s.checked_at, 0), IIF(s.checked_at >= u.created_at, s.error, ''), s.failures,
+			IIF(s.checked_at >= u.created_at, s.retry_at, 0), u.user_id IS NOT NULL
+		FROM live_sources s LEFT JOIN live_subscriptions u ON u.source_id = s.id AND u.user_id = ?
 		WHERE s.suggested = 1 OR u.user_id IS NOT NULL ORDER BY s.title COLLATE NOCASE, s.id`, userID)
 }
 
@@ -115,10 +119,13 @@ func (s *Store) SuggestLiveSource(ctx context.Context, src NewLiveSource) error 
 	})
 }
 
+// addLiveSource adds a source that was just seen to work, so if there's one
+// with an error, that's over.
 func addLiveSource(ctx context.Context, tx *sql.Tx, src NewLiveSource, suggested bool) (int64, error) {
 	var id int64
 	err := tx.QueryRowContext(ctx, `INSERT INTO live_sources (url, site_url, title, page, suggested, created_at) VALUES (?, ?, ?, ?, ?, ?)
-		ON CONFLICT(url) DO UPDATE SET suggested = MAX(suggested, excluded.suggested) RETURNING id`,
+		ON CONFLICT(url) DO UPDATE SET suggested = MAX(suggested, excluded.suggested), error = '', failures = 0, retry_at = 0, page = excluded.page,
+			etag = IIF(page = excluded.page, etag, ''), last_modified = IIF(page = excluded.page, last_modified, '') RETURNING id`,
 		src.URL, src.SiteURL, src.Title, boolInt(src.Page), boolInt(suggested), now()).Scan(&id)
 	return id, err
 }
@@ -150,6 +157,10 @@ func (s *Store) FollowSuggestedLiveSource(ctx context.Context, userID, sourceID 
 		}
 		if !ok {
 			return ErrNotFound
+		}
+		// If it had trouble, find out if it still does.
+		if _, err := tx.ExecContext(ctx, `UPDATE live_sources SET retry_at = 0 WHERE id = ?`, sourceID); err != nil {
+			return err
 		}
 		return followLiveSource(ctx, tx, userID, sourceID)
 	})
@@ -204,7 +215,8 @@ type LiveItem struct {
 }
 
 // SaveLiveItems records the items a feed lists that aren't known yet and
-// returns how many there were.
+// returns how many there were. If the source was removed while it was being
+// read, it's ErrNotFound.
 func (s *Store) SaveLiveItems(ctx context.Context, sourceID int64, items []LiveItem) (int, error) {
 	added := 0
 	err := s.tx(ctx, func(tx *sql.Tx) (err error) {
@@ -215,6 +227,13 @@ func (s *Store) SaveLiveItems(ctx context.Context, sourceID int64, items []LiveI
 }
 
 func saveLiveItems(ctx context.Context, tx *sql.Tx, sourceID int64, items []LiveItem) (added int, err error) {
+	var exists bool
+	if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM live_sources WHERE id = ?)`, sourceID).Scan(&exists); err != nil {
+		return 0, err
+	}
+	if !exists {
+		return 0, ErrNotFound
+	}
 	t := now()
 	for _, it := range items {
 		res, err := tx.ExecContext(ctx, `INSERT INTO live_items (source_id, key, url, title, excerpt, body, image_url, published_at, undated, found_at)
@@ -272,11 +291,23 @@ func (s *Store) LiveSourceFollower(ctx context.Context, sourceID int64) (int64, 
 	return id, err
 }
 
-// HasLiveItems reports whether any of a source's items are still stored.
-func (s *Store) HasLiveItems(ctx context.Context, sourceID int64) (bool, error) {
-	var ok bool
-	err := s.DB.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM live_items WHERE source_id = ?)`, sourceID).Scan(&ok)
-	return ok, err
+// LiveItemLinks returns the links and titles of the items stored from a
+// source, by key.
+func (s *Store) LiveItemLinks(ctx context.Context, sourceID int64) (map[string]LiveItem, error) {
+	rows, err := s.DB.QueryContext(ctx, `SELECT key, url, title FROM live_items WHERE source_id = ?`, sourceID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string]LiveItem{}
+	for rows.Next() {
+		var i LiveItem
+		if err := rows.Scan(&i.Key, &i.URL, &i.Title); err != nil {
+			return nil, err
+		}
+		out[i.Key] = i
+	}
+	return out, rows.Err()
 }
 
 // LiveCandidates lists the items of a person's sources that their feed hasn't

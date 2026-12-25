@@ -46,7 +46,8 @@
     if (!s) return;
     s = { ...s, ...change };
     try {
-      s = await api.put<SystemSettings>('/api/admin/settings', s);
+      // Only what changed: the server keeps the rest as they are.
+      s = await api.put<SystemSettings>('/api/admin/settings', change);
       app.toast('Saved');
       await Promise.all([app.loadBootstrap(), refresh()]);
     } catch (e) {

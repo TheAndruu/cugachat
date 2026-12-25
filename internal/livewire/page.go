@@ -2,9 +2,8 @@ package livewire
 
 import (
 	"bytes"
+	"cmp"
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -19,6 +18,7 @@ import (
 	"golang.org/x/net/html"
 
 	"cugachat/internal/store"
+	"cugachat/internal/tools/fetch"
 )
 
 // A source without a feed is a page that's compared with how it was last
@@ -30,25 +30,33 @@ import (
 // or a table row.
 type passage struct {
 	Text string `json:"t"`
+	// Topic is what a short text such as "Closed" is about, if that's not in the
+	// text itself: the heading above it, or the headline beside it.
+	Topic string `json:"h,omitempty"`
 	// Link is where the passage as a whole leads, such as a headline's
 	// article. Links inside a text don't count: they're mostly background.
 	Link string `json:"u,omitempty"`
 	// Seen is when the passage was last on the page.
 	Seen int64 `json:"s,omitempty"`
 
-	under string     // the heading above it
-	main  bool       // in the part of the page that's marked as its main content
-	box   *html.Node // what the element it came from is in
-	label bool       // could name what comes next, as in "Tioga Road" "Closed"
-	short bool       // made of short texts: a label and its value, or a menu
+	under   string     // the heading above it
+	main    bool       // in the part of the page that's marked as its main content
+	box     *html.Node // what the element it came from is in
+	heading bool
+	short   bool // put together from short texts: a name and its status, or a menu
 }
 
 const (
 	maxPassages     = 2500
 	maxPassageChars = 3000
-	// minPassageLetters is the least that can be news by itself. Shorter ones
-	// are labels, buttons and counters.
+	// minPassageLetters is the least that can be news by itself. Shorter texts
+	// are labels, buttons and counters, or the status of something.
 	minPassageLetters = 15
+	maxNameChars      = 60 // of what has a status
+	maxStatusChars    = 40
+	// headlineWords is how many words make a link a headline, not a name or a
+	// button.
+	headlineWords = 5
 )
 
 type page struct {
@@ -72,33 +80,73 @@ var (
 	inlineTags = map[string]bool{"a": true, "abbr": true, "b": true, "bdi": true, "bdo": true, "cite": true, "code": true, "data": true, "del": true, "dfn": true,
 		"em": true, "font": true, "i": true, "img": true, "ins": true, "kbd": true, "label": true, "mark": true, "picture": true, "q": true, "s": true, "samp": true,
 		"small": true, "source": true, "span": true, "strong": true, "sub": true, "sup": true, "time": true, "tt": true, "u": true, "var": true, "wbr": true}
-	moreRe = regexp.MustCompile(`(?i)^(read|learn|see|view|find out|full|more|continue|details)\b.{0,25}$`)
+	// moreRe matches links that only lead on, such as "Read more about parking",
+	// but not headlines, such as "More snow on the way".
+	moreRe = regexp.MustCompile(`(?i)^[[(]?(` + strings.Join([]string{
+		`(read|learn|see|view|show|find out) more\b.{0,25}`,
+		`(read|see|view|show) (all|(the )?(full|whole|entire|complete|rest))\b.{0,25}`,
+		`(read|see|view)( (the|this))?( (article|story|post|report|release|notice|announcement|details?|info|now|on|it))?`,
+		`more( (info|information|details|news|stories|articles|updates|posts))?`,
+		`full (article|story|post|report|release|details?|text|coverage)`,
+		`continue( reading\b.*)?`,
+		`details`,
+	}, "|") + `)[\s.…:»›>→\])]*$`)
 )
 
 // lineBreak marks a <br>, or the end of a line in preformatted text. Two in a
 // row end a passage.
 const lineBreak = "\x00"
 
+// parseHTML parses a web page. base is what its links are relative to.
+func parseHTML(resp *fetch.Response) (doc *html.Node, base *url.URL, err error) {
+	if doc, err = html.Parse(bytes.NewReader(toUTF8(resp.Body, resp.Header.Get("Content-Type")))); err != nil {
+		return nil, nil, err
+	}
+	for n := range doc.Descendants() {
+		if n.Type == html.ElementNode && n.Data == "base" && attr(n, "href") != "" {
+			if u, err := url.Parse(resolve(resp.URL, attr(n, "href"))); err == nil && u.Host != "" {
+				return doc, u, nil
+			}
+			break
+		}
+	}
+	return doc, resp.URL, nil
+}
+
 // readPage splits a web page into passages.
-func readPage(body []byte, base *url.URL) *page {
-	doc, err := html.Parse(bytes.NewReader(body))
+func readPage(resp *fetch.Response) *page {
+	doc, base, err := parseHTML(resp)
 	if err != nil {
 		return &page{}
 	}
-	r := &pageReader{base: base, page: &page{}, known: map[string]bool{}}
+	r := &pageReader{base: base, page: &page{}}
 	r.visit(doc, "", false)
 	r.flush()
+	var all []passage
+	known := map[string]bool{}
+	for _, x := range r.page.passages {
+		if name, _, _ := splitStatus(x.Text); name == "" && len(x.Text) > maxStatusChars {
+			x.Topic = "" // it speaks for itself
+		}
+		// Pages for phones and computers in one often have everything twice.
+		if k := x.key() + " " + x.Link; !known[k] {
+			known[k] = true
+			all = append(all, x)
+		}
+	}
+	r.page.passages = all
 	return r.page
 }
 
 type pageReader struct {
 	base    *url.URL
 	page    *page
-	known   map[string]bool
 	heading string
+	topic   string // the heading, if it can be a name for short texts below it
 
 	text      strings.Builder
 	textChars int
+	names     []int          // where markup at the start of the current text ends, as in "<b>US 50</b> Closed"
 	links     map[string]int // in the current text: address → characters
 	block     *html.Node     // the element the current text is in
 	isHeading bool
@@ -155,7 +203,11 @@ func (r *pageReader) visit(n *html.Node, link string, pre bool) {
 		return
 	}
 	if inlineTags[n.Data] {
+		first := r.textChars == 0
 		r.children(n, link, pre)
+		if first && r.textChars > 0 && len(r.names) < 10 {
+			r.names = append(r.names, r.text.Len())
+		}
 		return
 	}
 	if r.row {
@@ -222,9 +274,9 @@ var breakRe = regexp.MustCompile(`\x00\s*\x00[\s\x00]*`)
 
 // flush ends the current passage.
 func (r *pageReader) flush() {
-	raw, chars, links := r.text.String(), r.textChars, r.links
+	raw, chars, links, names := r.text.String(), r.textChars, r.links, r.names
 	r.text.Reset()
-	r.textChars, r.links = 0, nil
+	r.textChars, r.links, r.names = 0, nil, nil
 	if strings.TrimSpace(raw) == "" {
 		return
 	}
@@ -234,16 +286,22 @@ func (r *pageReader) flush() {
 			link = u
 		}
 	}
+	clean := func(t string) string {
+		return strings.Trim(oneLine(unescape(strings.ReplaceAll(t, lineBreak, " "))), " |")
+	}
 	parts := breakRe.Split(raw, -1)
 	for _, t := range parts {
-		t = strings.Trim(oneLine(unescape(strings.ReplaceAll(t, lineBreak, " "))), " |")
+		if len(r.page.passages) >= maxPassages {
+			return
+		}
+		t = clean(t)
 		p := passage{Text: shorten(t, maxPassageChars), Link: link, under: r.heading, main: r.main}
-		if letters(p.key()) < 2 || len(r.page.passages) >= maxPassages {
+		// A number alone says nothing, but a date can be what matters.
+		if !dateRe.MatchString(t) && letters(p.plain()) < 2 {
 			continue
 		}
 		if r.block != nil {
 			p.box = r.block.Parent
-			p.label = link == "" && !r.isHeading && r.block.Data != "li"
 		}
 		// "Read more" belongs to the text above it.
 		if link != "" && moreRe.MatchString(t) {
@@ -253,23 +311,73 @@ func (r *pageReader) flush() {
 			continue
 		}
 		if r.isHeading {
-			r.heading, p.under = shorten(t, 150), ""
+			// One right below another can be its status.
+			if n := len(r.page.passages); link == "" && n > 0 && r.page.passages[n-1].heading {
+				p.Topic = r.topic
+			}
+			p.heading, p.under = true, ""
+			r.heading, r.topic = shorten(t, 150), ""
+			if len(t) <= maxNameChars && !p.headline() {
+				r.topic = t
+			}
+			r.page.passages = append(r.page.passages, p)
+			continue
 		}
-		// A short text beside another short one is its value, and means
-		// nothing without it.
-		if n := len(r.page.passages); p.label && letters(t) < minPassageLetters && n > 0 {
-			if last := &r.page.passages[n-1]; last.label && last.box == p.box && len(last.Text) < 100 {
-				last.Text += " | " + t
-				last.short = true
-				continue
+		if len(parts) == 1 && len(t) < 2*maxNameChars {
+			for _, i := range slices.Backward(names) {
+				name, status := strings.TrimRight(clean(raw[:i]), " :–—-"), clean(raw[i:])
+				if n := letters(status); name != "" && len(name) <= maxNameChars && n >= 2 && n < minPassageLetters {
+					p.Text = name + " | " + status
+					break
+				}
 			}
 		}
-		// Pages for phones and computers in one often have everything twice.
-		if k := p.key() + " " + link; !r.known[k] || letters(t) < minPassageLetters {
-			r.known[k] = true
+		if !r.place(&p) {
 			r.page.passages = append(r.page.passages, p)
 		}
 	}
+}
+
+// place finds out what a text is about that may be too short to say so. It
+// reports whether it was added to the passage before it: "Tioga Road" and
+// "Closed" beside each other are one.
+func (r *pageReader) place(p *passage) bool {
+	kind := ""
+	if r.block != nil {
+		kind = r.block.Data
+	}
+	if p.Link == "" && kind != "button" {
+		p.Topic = r.topic
+	}
+	n := len(r.page.passages)
+	if n == 0 || slices.Contains([]string{"", "li", "dt", "tr"}, kind) {
+		return false // these start something of their own
+	}
+	last := &r.page.passages[n-1]
+	if last.box != p.box || last.heading && last.Link == "" || len(last.Text) >= 100 {
+		return false
+	}
+	// A long name with a link looks just like a story's headline. That stays as
+	// it is, and so does one beside a link.
+	name := len(strings.Fields(last.Text)) < headlineWords
+	switch {
+	case letters(p.Text) >= minPassageLetters && !dateRe.MatchString(p.Text):
+		return false
+	case last.Link == "" && p.Link == "", name && (last.Link == "" || p.Link == "" || p.Link == last.Link):
+		last.Text, last.Link, last.short = last.Text+" | "+p.Text, cmp.Or(last.Link, p.Link), true
+		return true
+	case !name && len(last.Text) <= maxNameChars:
+		p.Topic = last.Text
+		if p.Link != last.Link {
+			p.Link = "" // that's for a category, or for details
+		}
+	}
+	return false
+}
+
+// headline reports whether the passage looks like a link to a story.
+func (p *passage) headline() bool {
+	return p.Link != "" && !p.short && len(strings.Fields(p.Text)) >= headlineWords
 }
 
 func letters(s string) int {
@@ -282,12 +390,45 @@ func letters(s string) int {
 	return n
 }
 
-// clockRe matches what changes on a page without anything having happened.
-var clockRe = regexp.MustCompile(`(?i)\b(\d+|an?)\s*(s|secs?|seconds?|m|mins?|minutes?|h|hrs?|hours?|d|days?|w|wks?|weeks?)\.?\s+ago\b|\b\d{1,2}:\d{2}(:\d{2})?(\s*[ap]\.?m\b\.?)?(\s+(e|c|m|p|ak|h)[sd]?t\b)?|\bjust now\b|\b[\d,.]+k?\s+(comments?|views?|likes?|shares?)\b`)
+const (
+	month = `(jan(uary)?|feb(ruary)?|mar(ch)?|apr(il)?|may|june?|july?|aug(ust)?|sept?(ember)?|oct(ober)?|nov(ember)?|dec(ember)?)\.?`
+	date  = `((mon|tues?|wed(nes)?|thu(rs?)?|fri|sat(ur)?|sun)(day)?\.?,? )?(` + month + ` \d{1,2}(st|nd|rd|th)?(,? \d{4})?|\d{1,2}(st|nd|rd|th)? ` + month + `(,? \d{4})?` +
+		`|\d{4}-\d{1,2}-\d{1,2}|\d{1,2}[/.]\d{1,2}[/.]\d{2,4}|\d{1,2}/\d{1,2})`
+)
+
+var (
+	// clockRe matches what changes on a page without anything having happened.
+	clockRe = regexp.MustCompile(`(?i)\b(\d+|an?)\s*(s|secs?|seconds?|m|mins?|minutes?|h|hrs?|hours?|d|days?|w|wks?|weeks?)\.?\s+ago\b` +
+		`|\b\d{1,2}:\d{2}(:\d{2})?(\s*[ap]\.?m\b\.?)?(\s+(e|c|m|p|ak|h)[sd]?t\b)?|\bjust now\b` +
+		`|\b[\d,.]+[km]?\+?\s+(comments?|views?|likes?|shares?|replies|reactions?|ratings?|reviews?|followers?|subscribers?|members?|users?|visitors?|downloads?)\b` +
+		`|\b((last|page|content) )*(updated|modified|reviewed|revised|refreshed|as of)( on)?:? ` + date + `\b`)
+	// Headings may also have the day, or how much there is.
+	countRe = regexp.MustCompile(`(?i)\([\d,.]+\)|\b` + date + `\b`)
+	dateRe  = regexp.MustCompile(`(?i)^` + date + `$`)
+)
 
 // key is what passages are compared by.
 func (p *passage) key() string {
+	if p.Topic == "" {
+		return p.plain()
+	}
+	return p.topicKey() + " | " + p.plain()
+}
+
+func (p *passage) plain() string {
 	return oneLine(clockRe.ReplaceAllString(strings.ToLower(p.Text), " "))
+}
+
+func (p *passage) topicKey() string {
+	return oneLine(countRe.ReplaceAllString(clockRe.ReplaceAllString(strings.ToLower(p.Topic), " "), " "))
+}
+
+// full is the text with its topic.
+func (p *passage) full() string {
+	if p.Topic == "" {
+		return p.Text
+	}
+	return p.Topic + " | " + p.Text
 }
 
 // minHeadlines is how many links to stories make a page a news page.
@@ -306,7 +447,7 @@ func (p *page) headlines(pageURL string) (links []FeedItem, texts []string) {
 			if !x.short {
 				texts = append(texts, x.Text)
 			}
-		case len(strings.Fields(x.Text)) >= 5 && !seen[itemKey(x.Link)]:
+		case x.headline() && !seen[itemKey(x.Link)]:
 			seen[itemKey(x.Link)] = true
 			links = append(links, FeedItem{Title: x.Text, URL: x.Link})
 		}
@@ -315,7 +456,42 @@ func (p *page) headlines(pageURL string) (links []FeedItem, texts []string) {
 }
 
 // real reports whether the passage is more than a label or a button.
-func (p *passage) real() bool { return letters(p.key()) >= minPassageLetters }
+func (p *passage) real() bool { return letters(p.plain()) >= minPassageLetters }
+
+var (
+	statusRe = regexp.MustCompile(`^(.*?\pL.*?)( \||:| [-–—]) `)
+	// These come before something that changes all the time.
+	calendarRe = regexp.MustCompile(`^(date|time|today|tonight|now|copyright|\d+ ?(m|min|h|hr|d|w)s?|(mon|tues?|wed(nes)?|thu(rs?)?|fri|sat(ur)?|sun)(day)?)$`)
+)
+
+// splitStatus takes a text such as "Tioga Road | Closed" or "US 50: open"
+// apart. name is empty if it has none. cells means that a bar separates them.
+func splitStatus(text string) (name, status string, cells bool) {
+	m := statusRe.FindStringSubmatchIndex(text[:min(len(text), maxNameChars+5)])
+	if m == nil {
+		return "", text, false
+	}
+	return text[:m[3]], text[m[1]:], text[m[4]:m[5]] == " |"
+}
+
+// about is what the passage gives the status of: "tioga road" for "Tioga Road |
+// Closed" or "Tioga Road: closed", and for "Closed" with that as its topic. It's
+// empty if there's none. brief means that the whole passage is no more than a
+// status: anything longer is a text of its own.
+func (p *passage) about() (name string, brief bool) {
+	limit := maxStatusChars
+	name, status, cells := splitStatus(p.plain())
+	if cells {
+		limit = 100 // the rest of a table's row, for example
+	}
+	if name == "" || !cells && p.headline() {
+		name, status = p.topicKey(), p.plain()
+	}
+	if calendarRe.MatchString(name) {
+		return "", false
+	}
+	return name, name != "" && len(status) <= limit && (letters(status) >= 2 || dateRe.MatchString(status))
+}
 
 const (
 	// passageMemory is how long a passage that left the page is remembered.
@@ -330,51 +506,113 @@ type news struct {
 	page   *page
 	url    string
 	fresh  []passage      // in the page's order
-	before map[int]string // index in fresh → what the page said with the same link
+	before map[int]string // index in fresh → what the page said there last time
+	status map[int]bool   // index in fresh → it's a new status of something
 	gone   []string
 	last   time.Time // when it was last read; zero = never
+}
+
+// known is a passage with what it's compared by, worked out once.
+type known struct {
+	passage
+	id, words string // its key, and that without the topic
+	name      string // what it's about
+	brief     bool
+}
+
+// telling returns the passages that can be news.
+func telling(list []passage) (out []known) {
+	for _, x := range list {
+		name, brief := x.about()
+		if brief || x.real() {
+			out = append(out, known{x, x.key(), x.plain(), name, brief})
+		}
+	}
+	return out
 }
 
 // compare finds what's new on a page. old is nil if it's read for the first
 // time, which makes everything new.
 func compare(old []passage, readAt int64, p *page, pageURL string) *news {
-	n := &news{page: p, url: pageURL, before: map[int]string{}}
+	n := &news{page: p, url: pageURL, before: map[int]string{}, status: map[int]bool{}}
 	if readAt > 0 {
 		n.last = time.UnixMilli(readAt)
 	}
-	known, now := map[string]bool{}, map[string]bool{}
-	for _, x := range old {
-		known[x.key()] = true
+	was, is := telling(old), telling(p.passages)
+	now, seen := map[string]bool{}, map[string]int64{}
+	for _, x := range is {
+		now[x.id] = true
 	}
-	for _, x := range p.passages {
-		now[x.key()] = true
-	}
-	byLink := map[string][]passage{}
-	for _, x := range old {
-		if x.Link != "" && x.real() && x.Seen == readAt {
+	// What it said last time, by link, and what of it is gone, by what it was
+	// about and by its words.
+	byLink, gone, words := map[string][]known{}, map[string][]known{}, map[string]*known{}
+	for _, x := range was {
+		seen[x.id] = max(seen[x.id], x.Seen)
+		if x.Seen != readAt {
+			continue
+		}
+		if x.Link != "" {
 			byLink[x.Link] = append(byLink[x.Link], x)
+		}
+		if now[x.id] {
+			continue
+		}
+		words[x.words] = &x
+		if x.name != "" {
+			gone[x.name] = append(gone[x.name], x)
+		}
+	}
+	came := map[string]int{}
+	for _, x := range is {
+		if x.brief && seen[x.id] != readAt {
+			came[x.name]++
 		}
 	}
 	told := map[string]bool{}
-	for _, x := range p.passages {
-		if !x.real() || known[x.key()] {
+	for _, x := range is {
+		// What it said there last time: best of all in a status that's gone. Of
+		// several texts under a heading, none can be told to replace another.
+		var w *known
+		if x.brief && (x.name != x.topicKey() || len(gone[x.name]) == 1 && came[x.name] == 1) {
+			for _, g := range gone[x.name] {
+				if w == nil || commonPrefix(g.id, x.id) > commonPrefix(w.id, x.id) {
+					w = &g
+				}
+			}
+		}
+		changed, at := w != nil && w.words != x.words, seen[x.id]
+		// What comes back after a while is most likely taking turns with other
+		// things. But if a road is open again, that's news.
+		if at > 0 && (at == readAt || !changed) {
 			continue
 		}
-		if was := byLink[x.Link]; len(was) > 0 {
+		if there := byLink[x.Link]; !changed && len(there) > 0 {
 			// Best what this replaced, or else what's still there.
-			w := was[0]
-			if i := slices.IndexFunc(was, func(w passage) bool { return !now[w.key()] }); i >= 0 {
-				w = was[i]
-			}
-			n.before[len(n.fresh)] = w.Text
-			told[w.key()] = true
+			w = &there[max(0, slices.IndexFunc(there, func(w known) bool { return !now[w.id] }))]
 		}
-		n.fresh = append(n.fresh, x)
+		if w == nil && x.real() {
+			// Now it's under another heading. That may mean nothing, or that
+			// another road is closed for the same reason.
+			w = words[x.words]
+		}
+		if w != nil {
+			n.before[len(n.fresh)], told[w.id] = w.full(), true
+		}
+		n.status[len(n.fresh)] = changed
+		n.fresh = append(n.fresh, x.passage)
 	}
-	for _, x := range old {
-		if k := x.key(); x.Seen == readAt && x.real() && !now[k] && !told[k] {
-			n.gone = append(n.gone, x.Text)
+	for _, x := range was {
+		if x.Seen == readAt && !now[x.id] && !told[x.id] {
+			n.gone = append(n.gone, x.full())
 		}
+	}
+	return n
+}
+
+func commonPrefix(a, b string) int {
+	n := 0
+	for n < min(len(a), len(b)) && a[n] == b[n] {
+		n++
 	}
 	return n
 }
@@ -396,7 +634,7 @@ func remembered(old []passage, p *page, now time.Time) []passage {
 	return out
 }
 
-const pagePrompt = `You watch a web page for a news feed and find what's new on it. You get the passages that weren't there when the page was last read, each with a number, and some of what was removed since. An arrow (→) after the number means that the passage is a link to another page. "Under" gives the heading above a passage. "Before" is what the page said last time with the same link.
+const pagePrompt = `You watch a web page for a news feed and find what's new on it. You get the passages that weren't there when the page was last read, each with a number, and some of what was removed since. An arrow (→) after the number means that the passage is a link to another page. "Under" gives the heading above a passage. "Before" is what the page said last time: with the same link, about the same thing, or in the same words under another heading. A vertical bar (|) separates a name from its status, or the cells of a table row.
 
 Report what tells the page's readers something new:
 - news stories and announcements;
@@ -406,7 +644,7 @@ Leave out:
 - menus, buttons, ads, sign-ups, legal and cookie notices, and texts about the site itself;
 - weather, prices, scores and counts that change all the time, unless they're what the page is about;
 - links to sections, topics, videos, podcasts, games, shopping, and old or popular stories;
-- news that was there before in other words. A new headline for the same link is usually the same article: report it only if the new words themselves say that something has changed.
+- news that was there before in other words or in another place. A new headline for the same link is usually the same article: report it only if the new words themselves say that something has changed.
 
 It's common that nothing on the page is worth reporting. Then the list is empty.
 
@@ -438,7 +676,7 @@ func (n *news) request(limit, budget int, now time.Time) string {
 			break // the most important things are at the top of a page
 		}
 		var line strings.Builder
-		if x.under != under && x.under != "" && !shown[x.under] {
+		if x.under != under && x.under != "" && x.under != x.Topic && !shown[x.under] {
 			fmt.Fprintf(&line, "\nUnder %q:\n", x.under)
 		}
 		under, shown[x.Text] = x.under, true
@@ -446,7 +684,7 @@ func (n *news) request(limit, budget int, now time.Time) string {
 		if x.Link != "" {
 			arrow = "→"
 		}
-		fmt.Fprintf(&line, "[%d%s] %s\n", i+1, arrow, shorten(x.Text, 700))
+		fmt.Fprintf(&line, "[%d%s] %s\n", i+1, arrow, shorten(x.full(), 700))
 		if w := n.before[i]; w != "" {
 			fmt.Fprintf(&line, "    Before: %s\n", shorten(w, 300))
 		}
@@ -485,7 +723,7 @@ func (n *news) parseNews(answer string, limit int, now time.Time) ([]store.LiveI
 	var items []store.LiveItem
 	for _, s := range *v.Stories {
 		var texts, keys []string
-		under := ""
+		title, under, topic, again := "", "", "", false
 		slices.Sort(s.Passages)
 		for _, i := range s.Passages {
 			if i < 1 || int(i) > len(n.fresh) || used[i-1] {
@@ -493,22 +731,30 @@ func (n *news) parseNews(answer string, limit int, now time.Time) ([]store.LiveI
 			}
 			used[i-1] = true
 			x := n.fresh[i-1]
-			if under == "" {
-				under = x.under
+			title, under = cmp.Or(title, x.full()), cmp.Or(under, x.under)
+			if x.Topic != "" && x.Topic != topic {
+				topic = x.Topic
+				texts = append(texts, topic)
 			}
 			texts, keys = append(texts, x.Text), append(keys, x.key())
+			_, brief := x.about()
+			again = again || brief
 		}
 		if len(texts) == 0 || len(items) == limit {
 			continue
 		}
-		sum := sha256.Sum256([]byte(strings.Join(keys, "\n")))
-		hash := "#" + hex.EncodeToString(sum[:6])
+		// A road can be closed for the second time this week, in the same words.
+		if again && !n.last.IsZero() {
+			keys = append(keys, now.String())
+		}
+		hash := hashKey(strings.Join(keys, "\n"))
 		it := store.LiveItem{Title: shorten(cleanProse(s.Headline), maxTitleChars), Excerpt: shorten(strings.Join(texts, "\n"), maxExcerpt),
 			PublishedAt: now.UnixMilli(), Undated: true}
 		if it.Title == "" {
-			it.Title = shorten(texts[0], maxTitleChars)
+			it.Title = shorten(title, maxTitleChars)
 		}
-		linked := s.Link >= 1 && int(s.Link) <= len(n.fresh) && n.fresh[s.Link-1].Link != "" && itemKey(n.fresh[s.Link-1].Link) != pageKey
+		// The link beside a status leads to what's always there about the road.
+		linked := s.Link >= 1 && int(s.Link) <= len(n.fresh) && n.fresh[s.Link-1].Link != "" && itemKey(n.fresh[s.Link-1].Link) != pageKey && !n.status[int(s.Link)-1]
 		if linked {
 			i := int(s.Link) - 1
 			it.URL, it.Key = n.fresh[i].Link, itemKey(n.fresh[i].Link)
@@ -524,6 +770,9 @@ func (n *news) parseNews(answer string, limit int, now time.Time) ([]store.LiveI
 			it.Body = shorten(strings.Join(texts, "\n"), maxArticleChars)
 		}
 		items = append(items, it)
+	}
+	if len(items) == 0 && len(*v.Stories) > 0 {
+		return nil, errors.New("the model didn't say where on the page it found its stories")
 	}
 	return items, nil
 }
@@ -550,14 +799,23 @@ func (r *refresh) newFromPage(ctx context.Context, src *store.LiveSource) (int, 
 		old, readAt = nil, 0 // start over
 	}
 	resp, check, err := r.getSource(ctx, src, readAt > 0, maxPageBytes)
-	if err != nil || resp.Status == http.StatusNotModified {
+	if err != nil {
 		return 0, check, err
 	}
-	if lockedRe.Match(resp.Body) {
-		return 0, check, errLocked
-	}
 	now := time.Now()
-	p := readPage(resp.Body, resp.URL)
+	p := &page{}
+	if resp.Status == http.StatusNotModified {
+		// It still counts as read: the page is as it was last time.
+		for _, x := range old {
+			if x.Seen == readAt {
+				p.passages = append(p.passages, x)
+			}
+		}
+	} else if lockedRe.Match(resp.Body) {
+		return 0, check, errLocked
+	} else {
+		p = readPage(resp)
+	}
 	if p.chars() < minArticleChars {
 		return 0, check, errPageEmpty
 	}
@@ -585,20 +843,15 @@ func (r *refresh) askNews(ctx context.Context, src *store.LiveSource, n *news, n
 	if c := r.model.ContextLength; c > 0 {
 		budget = min(budget, c/2*4) // ≈4 characters per token
 	}
-	req := n.request(limit, budget, now)
-	for range 2 {
-		answer, err := r.ask(ctx, userID, pagePrompt, req, 300+80*limit)
-		if err == nil {
-			var items []store.LiveItem
-			if items, err = n.parseNews(answer, limit, now); err == nil {
-				return items, nil
-			}
-		}
-		var down *errModelDown
-		if errors.As(err, &down) || ctx.Err() != nil {
-			return nil, err
-		}
+	var items []store.LiveItem
+	err = r.ask(ctx, userID, pagePrompt, n.request(limit, budget, now), 300+80*limit, func(answer string) (err error) {
+		items, err = n.parseNews(answer, limit, now)
+		return err
+	})
+	var none *errNoAnswer
+	if errors.As(err, &none) {
 		r.Log.Warn("live wire: reading a page failed", "source", src.ID, "model", r.model.Name, "err", err)
+		return nil, errPageNews
 	}
-	return nil, errPageNews
+	return items, err
 }

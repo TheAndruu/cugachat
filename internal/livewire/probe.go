@@ -1,7 +1,6 @@
 package livewire
 
 import (
-	"bytes"
 	"cmp"
 	"context"
 	"errors"
@@ -109,7 +108,7 @@ func (s *Service) Probe(ctx context.Context, raw string) ([]Preview, error) {
 		}
 		u = resp.URL
 		p.tried[u.String()] = true
-		if page = findLinks(resp.Body, resp.URL); page.text < minArticleChars {
+		if page = findLinks(resp); page.text < minArticleChars {
 			reason = refusedBrowser
 		}
 	} else {
@@ -215,7 +214,7 @@ func (p *probe) checkFeeds(ctx context.Context, urls []string, known bool) (foun
 			f, err := ParseFeed(resp.Body, resp.URL)
 			switch {
 			case err != nil:
-				page := findLinks(resp.Body, resp.URL)
+				page := findLinks(resp)
 				r.links = append(page.advertised, page.linked...)
 			case !strings.HasPrefix(f.Title, "Comments "): // on an article, or for a whole blog
 				if r.preview, err = p.checkFeed(ctx, resp.URL.String(), f); known || err != errEmptyFeed {
@@ -339,7 +338,7 @@ func (p *probe) checkPage(ctx context.Context, resp *fetch.Response) (*Preview, 
 	if lockedRe.Match(resp.Body) {
 		return nil, &RefusedError{refusedLocked}
 	}
-	pg := readPage(resp.Body, resp.URL)
+	pg := readPage(resp)
 	u := *resp.URL
 	u.Fragment = ""
 	out := &Preview{URL: u.String(), SiteURL: u.String(), Title: pg.title, Page: true}
@@ -492,9 +491,9 @@ func (l *pageLinks) about(feeds []Preview) bool {
 	}))
 }
 
-func findLinks(body []byte, base *url.URL) (out pageLinks) {
-	out.home, out.keys = strings.Trim(base.Path, "/") == "", map[string]bool{}
-	doc, err := html.Parse(bytes.NewReader(body))
+func findLinks(resp *fetch.Response) (out pageLinks) {
+	out.home, out.keys = strings.Trim(resp.URL.Path, "/") == "", map[string]bool{}
+	doc, base, err := parseHTML(resp)
 	if err != nil {
 		return out
 	}
@@ -598,5 +597,9 @@ func (s *Service) Confirm(ctx context.Context, feedURL string) (*Preview, error)
 	if err != nil {
 		return nil, err
 	}
-	return &list[0], nil
+	// Anything else that's there now isn't what the person picked.
+	if i := slices.IndexFunc(list, func(p Preview) bool { return p.URL == feedURL }); i >= 0 {
+		return &list[i], nil
+	}
+	return nil, &RefusedError{"What's at this address has changed. Check it again."}
 }
