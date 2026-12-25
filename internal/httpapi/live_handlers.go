@@ -101,8 +101,8 @@ func (s *Server) liveSettings(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"sources": sources, "excludes": excludes, "status": st})
 }
 
-// liveAllowed refuses source changes while Live Wire is off, except from
-// admins, who set up suggestions before turning it on.
+// liveAllowed refuses new sources while Live Wire is off, except from admins,
+// who set up suggestions before turning it on. Removing one is always fine.
 func (s *Server) liveAllowed(w http.ResponseWriter, r *http.Request) bool {
 	sys, err := s.Store.GetSystemSettings(r.Context())
 	if err != nil {
@@ -172,6 +172,9 @@ func (s *Server) liveAddSource(w http.ResponseWriter, r *http.Request) {
 
 // liveFollow turns on one of the admin's suggestions.
 func (s *Server) liveFollow(w http.ResponseWriter, r *http.Request) {
+	if !s.liveAllowed(w, r) {
+		return
+	}
 	id, ok := pathInt(r, "id")
 	if !ok {
 		writeError(w, http.StatusBadRequest, "bad id")

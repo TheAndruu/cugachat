@@ -65,6 +65,9 @@ func TestLiveWire(t *testing.T) {
 	call(ann, "POST", "/api/live/preview", addr("/feed"), nil, 403)
 	call(ann, "POST", "/api/live/sources", addr("/feed"), nil, 403)
 	call(admin, "POST", "/api/admin/live/sources", addr("/world/feed"), nil, 200)
+	call(ann, "PUT", "/api/live/sources/1", nil, nil, 403)
+	call(admin, "PUT", "/api/live/sources/1", nil, nil, 200)
+	call(admin, "DELETE", "/api/live/sources/1", nil, nil, 200)
 	call(admin, "POST", "/api/admin/live/run", nil, nil, 409) // no model yet
 	for _, path := range []string{"/api/admin/live", "/api/admin/live/run", "/api/admin/live/sources", "/api/admin/live/sources/1"} {
 		method := map[string]string{"/api/admin/live": "GET", "/api/admin/live/sources/1": "DELETE"}[path]

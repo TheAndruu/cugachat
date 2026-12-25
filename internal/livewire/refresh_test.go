@@ -791,6 +791,47 @@ func TestFeedWithOneLink(t *testing.T) {
 	}
 }
 
+// Without a text, such an item's title is all there is to go by.
+func TestFeedWithOneLinkAndNoText(t *testing.T) {
+	r := newRig(t)
+	feed := func(items ...string) {
+		body := "<rss><channel><title>Alerts</title><link>/</link>"
+		for _, it := range items {
+			link, title, _ := strings.Cut(it, " ")
+			body += "<item><title>" + title + "</title><link>" + link + "</link></item>"
+		}
+		r.site.page("/alerts.xml", body+"</channel></rss>")
+	}
+	for _, path := range []string{"/", "/alerts", "/notes"} {
+		r.site.page(path, "<html><body><article><p>"+strings.Repeat(filler, 4)+"Everything on "+path+".</p></article></body></html>")
+	}
+	ann := r.user("ann")
+	r.add(ann, store.NewLiveSource{URL: r.site.URL + "/alerts.xml", Title: "Alerts"})
+	feed("/alerts Line 2 is late", "/alerts Line 1 is late")
+	r.run(false)
+	if got := r.feed(ann); len(got) != 2 || strings.Contains(r.model.lastWrite, "Everything on") {
+		t.Errorf("feed = %q, written from:\n%s", got, r.model.lastWrite)
+	}
+	// Also if the feed lists one at a time, or links to the site itself.
+	for _, it := range []string{"/alerts Line 3 is late", "/ Line 4 is late"} {
+		feed(it)
+		r.run(false)
+		if _, title, _ := strings.Cut(it, " "); !strings.Contains(r.model.lastWrite, "\n"+title+"\n") {
+			t.Errorf("%s was written from:\n%s", it, r.model.lastWrite)
+		}
+	}
+	if n := r.site.hits["/alerts"] + r.site.hits["/"]; n != 0 {
+		t.Errorf("read the shared pages %d times", n)
+	}
+	// Links to different spots on a page aren't the same: there, the page may
+	// say what the title doesn't.
+	feed("/notes#dec-24 December 24", "/notes#dec-23 December 23")
+	r.run(false)
+	if len(r.feed(ann)) != 6 || !strings.Contains(r.model.lastWrite, "Everything on /notes.") {
+		t.Errorf("feed = %q, written from:\n%s", r.feed(ann), r.model.lastWrite)
+	}
+}
+
 func TestLargeFeed(t *testing.T) {
 	r := newRig(t)
 	r.site.texts["Big"] = strings.Repeat(filler, 8<<20/len(filler))

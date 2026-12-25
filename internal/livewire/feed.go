@@ -564,3 +564,25 @@ func (f *Feed) itemKeys(feedURL string, stored map[string]store.LiveItem) []stri
 	}
 	return keys
 }
+
+// sharedLinks returns a function that reports whether several items have the
+// very same link, or it's the site or the feed itself. What's there isn't about
+// any one of them. The arguments are those of itemKeys.
+func (f *Feed) sharedLinks(feedURL string, stored map[string]store.LiveItem) func(link string) bool {
+	spot := func(link string) string { return itemKey(link) + " " + linkRest(link) }
+	titles, shared := map[string]string{}, map[string]bool{spot(feedURL): true, spot(f.SiteURL): true}
+	add := func(link, title string) {
+		k := spot(link)
+		if other, found := titles[k]; found && other != title {
+			shared[k] = true
+		}
+		titles[k] = title
+	}
+	for _, it := range stored {
+		add(it.URL, it.Title)
+	}
+	for _, it := range f.Items {
+		add(it.URL, it.Title)
+	}
+	return func(link string) bool { return shared[spot(link)] }
+}

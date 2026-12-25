@@ -128,7 +128,7 @@ One-time setup in the fork:
 A refresh (`internal/livewire/livewire.go`) goes through these steps:
 
 1. **Read the sources** that at least one active person follows, once each, however many follow them. Only what changed is downloaded (`ETag`, `Last-Modified`). Most sources are feeds; for the rest, see [Pages without a feed](#pages-without-a-feed). A source that fails is tried again at the next refresh, then less and less often, down to once a day.
-2. **Read the new articles**, also once each. Locked or unreadable ones are skipped for good; ones that didn't load are tried up to three times. In feeds where several items share one link, such as service alerts, each item's own text is used instead.
+2. **Read the new articles**, also once each. Locked or unreadable ones are skipped for good; ones that didn't load are tried up to three times. In feeds where several items share one link, such as service alerts, each item's own text is used instead, or its title if it has none.
 3. **Sort each person's items** with one model call (more for very long lists): drop excluded topics and ads, and group items about the same story.
 4. **Write each story** with one model call. If several people get exactly the same items, it's written once.
 5. **Save** the entries, and copies of their pictures in `/data/live-images`.

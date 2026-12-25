@@ -529,7 +529,7 @@ func (r *refresh) newFromFeed(ctx context.Context, src *store.LiveSource) (int, 
 	now := time.Now()
 	texts := map[string]string{}
 	var items []store.LiveItem
-	keys := feed.itemKeys(src.URL, stored)
+	keys, sharedLink := feed.itemKeys(src.URL, stored), feed.sharedLinks(src.URL, stored)
 	for i, it := range feed.Items {
 		undated := it.Published.IsZero()
 		if undated || it.Published.After(now) {
@@ -549,6 +549,9 @@ func (r *refresh) newFromFeed(ctx context.Context, src *store.LiveSource) (int, 
 		// The page has other items on it, so better go by what the feed says.
 		if _, shared := sharedPage(key); shared {
 			item.Body = texts[key]
+			if item.Body == "" && sharedLink(it.URL) {
+				item.Body = it.Title
+			}
 		}
 		items = append(items, item)
 	}
