@@ -6,11 +6,11 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"regexp"
 	"slices"
 	"strings"
 	"time"
 
+	"cugachat/internal/chat"
 	"cugachat/internal/provider"
 	"cugachat/internal/store"
 )
@@ -190,25 +190,21 @@ func (r *refresh) request(ctx context.Context, userID int64, system, user string
 		return nil, &errModelDown{err}
 	}
 	effort := r.model.EffortFor(r.sys.LiveEffort)
-	timeout := 3 * time.Minute
 	// Reasoning counts towards the limit. Models without a setting for it
 	// may still reason.
 	room := map[string]int{"none": 1000, "medium": 10_000, "high": 20_000}[effort]
 	if room == 0 {
 		room = 4000
 	}
-	if r.model.Custom || effort == "high" {
-		timeout = 10 * time.Minute // like chat.patience: a server at home may be slow
+	timeout := chat.Patience(r.model, 3*time.Minute)
+	if effort == "high" {
+		timeout = 10 * time.Minute
 	}
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-	maxTokens := answerTokens + room
-	if n := r.model.ContextLength; n > 0 {
-		maxTokens = min(maxTokens, n/2)
-	}
 	res, err := prov.ChatStream(ctx, key, provider.ChatRequest{
 		Model:           r.model.Name,
-		MaxTokens:       maxTokens,
+		MaxTokens:       r.half(answerTokens + room),
 		ReasoningEffort: effort,
 		Messages:        []provider.Message{{Role: "system", Content: system}, {Role: "user", Content: user}},
 	}, func(provider.Delta) {})
@@ -221,12 +217,24 @@ func (r *refresh) request(ctx context.Context, userID int64, system, user string
 	return res, nil
 }
 
-var thinkRe = regexp.MustCompile(`(?s)<think>.*?</think>`)
+// half is how many tokens a question or an answer may take: at most limit, and
+// at most half of the model's context.
+func (r *refresh) half(limit int) int {
+	if n := r.model.ContextLength; n > 0 {
+		return min(limit, n/2)
+	}
+	return limit
+}
+
+// textBudget is the same for a text, in characters.
+func (r *refresh) textBudget(limit int) int {
+	return r.half(limit/4) * 4 // ≈4 characters per token
+}
 
 // decodeAnswer finds the JSON object in a model's answer: some add a code
 // fence or a sentence around it. ok checks that it's the right one.
 func decodeAnswer[T any](answer string, ok func(*T) bool) (*T, error) {
-	answer = thinkRe.ReplaceAllString(answer, "")
+	answer = chat.StripThinking(answer)
 	for tries := 0; tries < 20; tries++ {
 		i := strings.IndexByte(answer, '{')
 		if i < 0 {
@@ -264,11 +272,8 @@ const maxStuck = 12
 // item it won't touch doesn't keep out the others.
 func (r *refresh) sort(ctx context.Context, userID int64, excludes []string, items []*candidate) (sorted, error) {
 	var out sorted
-	size := maxSortItems
-	if n := r.model.ContextLength; n > 0 {
-		// About 130 tokens each, using at most half of a small context.
-		size = max(5, min(size, n/2/130))
-	}
+	const itemTokens = 130 // about
+	size := max(5, r.half(maxSortItems*itemTokens)/itemTokens)
 	var todo [][]*candidate
 	for _, list := range r.apart(items) {
 		todo = slices.AppendSeq(todo, slices.Chunk(list, size))
@@ -357,16 +362,13 @@ func (g *group) UnmarshalJSON(b []byte) error {
 // rest is the items it didn't name.
 func parseSorted(answer string, items []*candidate, hasExcludes bool) (out sorted, rest []*candidate, err error) {
 	type reply struct {
-		Stories  *[]group `json:"stories"`
-		Excluded group    `json:"excluded"`
-		Ads      group    `json:"ads"`
+		Stories  []group `json:"stories"`
+		Excluded group   `json:"excluded"`
+		Ads      group   `json:"ads"`
 	}
 	v, err := decodeAnswer(answer, func(v *reply) bool { return v.Stories != nil || len(v.Excluded)+len(v.Ads) > 0 })
 	if err != nil {
 		return out, items, err
-	}
-	if v.Stories == nil {
-		v.Stories = &[]group{}
 	}
 	used := make([]bool, len(items))
 	take := func(n num) *candidate {
@@ -386,7 +388,7 @@ func parseSorted(answer string, items []*candidate, hasExcludes bool) (out sorte
 			out.dropped = append(out.dropped, c)
 		}
 	}
-	for _, g := range *v.Stories {
+	for _, g := range v.Stories {
 		var story []*candidate
 		for _, n := range g {
 			if c := take(n); c != nil {
@@ -440,10 +442,7 @@ type writeup struct {
 
 // write asks the model for a story's entry.
 func (r *refresh) write(ctx context.Context, userID int64, story []*candidate) (w *writeup, err error) {
-	budget := maxStoryChars
-	if n := r.model.ContextLength; n > 0 {
-		budget = min(budget, n/2*4) // ≈4 characters per token
-	}
+	budget := r.textBudget(maxStoryChars)
 	parts := [][]*candidate{story}
 	if half := len(story) / 2; half > 0 {
 		// If the problem is one of several articles, there's a half without it.
@@ -490,7 +489,6 @@ func parseWriteup(answer string) (*writeup, error) {
 	w := &writeup{
 		Title:   strings.TrimSuffix(shorten(cleanProse(v.Title), maxTitleChars), "."),
 		Summary: shorten(v.Summary.text(), maxSummaryChars),
-		Topics:  []string{},
 	}
 	if w.Title == "" || w.Summary == "" {
 		return nil, errors.New("the model's entry was empty")

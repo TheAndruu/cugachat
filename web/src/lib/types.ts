@@ -135,7 +135,6 @@ export interface Config {
 // --- Live Wire ---
 
 export interface LiveStatus {
-  enabled: boolean;
   running: boolean;
   /** 0 while it's off or paused. */
   next_run: number;
@@ -157,7 +156,6 @@ export interface LiveEntry {
   topics: string[];
   has_image: boolean;
   published_at: number;
-  created_at: number;
   links: LiveLink[];
 }
 
@@ -194,7 +192,6 @@ export interface LiveSettings {
 /** A source found at an address, checked and ready to add. */
 export interface LivePreview {
   url: string;
-  site_url: string;
   title: string;
   /** There's no feed, so the page itself would be read. */
   page: boolean;

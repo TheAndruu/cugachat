@@ -1,5 +1,6 @@
 // Turns a Markdown reply into short pieces of plain text to read aloud.
 import { Marked, type Token, type Tokens } from 'marked';
+import { siteName } from './util';
 
 const marked = new Marked({ gfm: true });
 
@@ -19,14 +20,6 @@ const EMOJI_RE = /(?:\p{Extended_Pictographic}\uFE0F|\p{Emoji_Presentation})[\u{
 const ENTITIES: Record<string, string> = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", '#39': "'", nbsp: ' ' };
 const decode = (s: string) => s.replace(/&(amp|lt|gt|quot|apos|#39|nbsp);/g, (_, e: string) => ENTITIES[e]);
 
-function host(url: string): string {
-  try {
-    return new URL(url).hostname.replace(/^www\./, '');
-  } catch {
-    return '';
-  }
-}
-
 function inline(tokens: Token[] | undefined): string {
   return (tokens ?? [])
     .map((t): string => {
@@ -34,7 +27,7 @@ function inline(tokens: Token[] | undefined): string {
         case 'link': {
           const text = inline(t.tokens);
           if (/^\W*\d+\W*$/.test(text)) return ''; // a numbered citation
-          return /^(https?:\/\/|www\.)/i.test(text) ? host(t.href) : text;
+          return /^(https?:\/\/|www\.)/i.test(text) ? siteName(t.href) : text;
         }
         case 'br':
           return ' ';

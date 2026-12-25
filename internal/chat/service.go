@@ -102,9 +102,10 @@ func (s *Service) ConnectCustom(c *store.CustomProvider) (*custom.Server, string
 	return &custom.Server{Kind: c.Kind, Name: c.Name, BaseURL: c.BaseURL}, key, nil
 }
 
-// patience is how long to wait for a title or summary. The admin's own server
-// may be slow, or busy writing the reply.
-func patience(m *store.Model, usual time.Duration) time.Duration {
+// Patience is how long to wait for an answer that nobody watches being written,
+// such as a title or summary. The admin's own server may be slow, or busy
+// writing a reply.
+func Patience(m *store.Model, usual time.Duration) time.Duration {
 	if m.Custom {
 		return 10 * time.Minute
 	}
@@ -668,7 +669,7 @@ func (s *Service) makeTitle(p StartParams, first *store.Message, sys store.Syste
 			model = m
 		}
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), patience(model, 60*time.Second))
+	ctx, cancel := context.WithTimeout(context.Background(), Patience(model, 60*time.Second))
 	defer cancel()
 	title := fallbackTitle(first.Content, first.Attachments)
 	if prov, key, err := s.Connect(ctx, model.Provider); err == nil {
@@ -709,8 +710,11 @@ func (s *Service) makeTitle(p StartParams, first *store.Message, sys store.Syste
 
 var thinkRe = regexp.MustCompile(`(?s)<think>.*?</think>`)
 
+// StripThinking removes the reasoning that some models put in their answer.
+func StripThinking(s string) string { return thinkRe.ReplaceAllString(s, "") }
+
 func cleanTitle(s string) string {
-	s = thinkRe.ReplaceAllString(s, "")
+	s = StripThinking(s)
 	s = strings.TrimSpace(strings.Split(strings.TrimSpace(s), "\n")[0])
 	s = strings.Trim(s, "\"'`*#. ")
 	s = strings.TrimPrefix(s, "Title: ")

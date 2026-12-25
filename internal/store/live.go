@@ -214,7 +214,7 @@ type LiveItem struct {
 	Undated     bool // PublishedAt is only when it was found
 }
 
-// SaveLiveItems records the items a feed lists that aren't known yet and
+// SaveLiveItems records the items a source lists that aren't known yet and
 // returns how many there were. If the source was removed while it was being
 // read, it's ErrNotFound.
 func (s *Store) SaveLiveItems(ctx context.Context, sourceID int64, items []LiveItem) (int, error) {
@@ -336,8 +336,8 @@ func (s *Store) LiveCandidates(ctx context.Context, userID int64) ([]*LiveItem, 
 
 // UpdateLiveItem saves what was learned by reading an item's article.
 func (s *Store) UpdateLiveItem(ctx context.Context, i *LiveItem) error {
-	_, err := s.DB.ExecContext(ctx, `UPDATE live_items SET excerpt = ?, image_url = ?, skipped = ?, tries = ?, published_at = ?, undated = ? WHERE id = ?`,
-		i.Excerpt, i.ImageURL, boolInt(i.Skipped), i.Tries, i.PublishedAt, boolInt(i.Undated), i.ID)
+	_, err := s.DB.ExecContext(ctx, `UPDATE live_items SET excerpt = ?, skipped = ?, tries = ?, published_at = ?, undated = ? WHERE id = ?`,
+		i.Excerpt, boolInt(i.Skipped), i.Tries, i.PublishedAt, boolInt(i.Undated), i.ID)
 	return err
 }
 
@@ -375,7 +375,6 @@ type LiveEntry struct {
 	Image       string     `json:"-"` // file name
 	HasImage    bool       `json:"has_image"`
 	PublishedAt int64      `json:"published_at"`
-	CreatedAt   int64      `json:"created_at"`
 	Links       []LiveLink `json:"links"`
 }
 
@@ -413,7 +412,7 @@ func (s *Store) SaveLiveEntries(ctx context.Context, userID int64, entries []*Li
 // ListLiveEntries returns a page of a person's feed, newest first: entries
 // below the given ID, or from the top if before is 0.
 func (s *Store) ListLiveEntries(ctx context.Context, userID, before int64, limit int) ([]*LiveEntry, error) {
-	q := `SELECT id, title, summary, topics, image, published_at, created_at FROM live_entries WHERE user_id = ? AND created_at >= ?`
+	q := `SELECT id, title, summary, topics, image, published_at FROM live_entries WHERE user_id = ? AND created_at >= ?`
 	args := []any{userID, time.Now().Add(-LiveRetention).UnixMilli()}
 	if before > 0 {
 		q, args = q+` AND id < ?`, append(args, before)
@@ -429,7 +428,7 @@ func (s *Store) ListLiveEntries(ctx context.Context, userID, before int64, limit
 	for rows.Next() {
 		e := &LiveEntry{Links: []LiveLink{}}
 		var topics string
-		if err := rows.Scan(&e.ID, &e.Title, &e.Summary, &topics, &e.Image, &e.PublishedAt, &e.CreatedAt); err != nil {
+		if err := rows.Scan(&e.ID, &e.Title, &e.Summary, &topics, &e.Image, &e.PublishedAt); err != nil {
 			return nil, err
 		}
 		if err := json.Unmarshal([]byte(topics), &e.Topics); err != nil {
@@ -616,18 +615,18 @@ func (s *Store) ListLiveRuns(ctx context.Context, limit int) ([]*LiveRun, error)
 	return out, rows.Err()
 }
 
-// EndInterruptedLiveRuns closes runs that a restart cut short.
-func (s *Store) EndInterruptedLiveRuns(ctx context.Context) error {
-	_, err := s.DB.ExecContext(ctx, `UPDATE live_runs SET finished_at = ?, error = 'The server restarted during this refresh.' WHERE finished_at = 0`, now())
+// EndInterruptedLiveRuns closes runs that a restart cut short, with that as
+// their error.
+func (s *Store) EndInterruptedLiveRuns(ctx context.Context, msg string) error {
+	_, err := s.DB.ExecContext(ctx, `UPDATE live_runs SET finished_at = ?, error = ? WHERE finished_at = 0`, now(), msg)
 	return err
 }
 
 // LiveSlot is the scheduled time (unix ms) of the last refresh that was run
 // or passed over, so a restart neither repeats nor forgets one.
 func (s *Store) LiveSlot(ctx context.Context) (int64, error) {
-	var raw string
-	err := s.DB.QueryRowContext(ctx, `SELECT value FROM settings WHERE key = 'live_slot'`).Scan(&raw)
-	if errors.Is(err, sql.ErrNoRows) {
+	raw, err := s.setting(ctx, "live_slot")
+	if errors.Is(err, ErrNotFound) {
 		return 0, nil
 	}
 	if err != nil {
@@ -637,9 +636,7 @@ func (s *Store) LiveSlot(ctx context.Context) (int64, error) {
 }
 
 func (s *Store) SetLiveSlot(ctx context.Context, slot int64) error {
-	_, err := s.DB.ExecContext(ctx, `INSERT INTO settings(key, value) VALUES ('live_slot', ?)
-		ON CONFLICT(key) DO UPDATE SET value = excluded.value`, strconv.FormatInt(slot, 10))
-	return err
+	return s.putSetting(ctx, "live_slot", strconv.FormatInt(slot, 10))
 }
 
 // --- cleanup ---

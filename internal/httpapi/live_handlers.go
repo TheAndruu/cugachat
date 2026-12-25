@@ -125,7 +125,7 @@ func (s *Server) liveSourceError(w http.ResponseWriter, r *http.Request, err err
 	s.internalError(w, r, err)
 }
 
-// livePreview checks an address and returns the feeds it offers.
+// livePreview checks an address and returns the sources it offers.
 func (s *Server) livePreview(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		URL string `json:"url"`
@@ -141,7 +141,7 @@ func (s *Server) livePreview(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"feeds": feeds})
 }
 
-// confirmLiveSource reads the feed address in the request body and makes sure
+// confirmLiveSource reads the source's address in the request body and makes sure
 // that it passes the checks: only that can be added, not whatever is sent.
 func (s *Server) confirmLiveSource(w http.ResponseWriter, r *http.Request) *livewire.Preview {
 	var req struct {

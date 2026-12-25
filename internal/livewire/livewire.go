@@ -65,7 +65,6 @@ type Service struct {
 
 // Status is the state of Live Wire as a whole.
 type Status struct {
-	Enabled bool  `json:"enabled"`
 	Running bool  `json:"running"`
 	NextRun int64 `json:"next_run"` // 0 if off or paused
 	// Paused says why refreshes aren't happening although it's on.
@@ -78,7 +77,7 @@ func (s *Service) Status(ctx context.Context) (Status, error) {
 		return Status{}, err
 	}
 	s.mu.Lock()
-	st := Status{Enabled: sys.LiveEnabled, Running: s.running}
+	st := Status{Running: s.running}
 	s.mu.Unlock()
 	if !sys.LiveEnabled {
 		return st, nil
@@ -111,12 +110,14 @@ func (s *Service) usableModel(ctx context.Context, sys store.SystemSettings) (*s
 	return m, err
 }
 
+const restarted = "The server restarted during this refresh."
+
 // Start runs the schedule until ctx ends.
 func (s *Service) Start(ctx context.Context) {
 	s.mu.Lock()
 	s.base = ctx
 	s.mu.Unlock()
-	if err := s.Store.EndInterruptedLiveRuns(ctx); err != nil {
+	if err := s.Store.EndInterruptedLiveRuns(ctx, restarted); err != nil {
 		s.Log.Error("live wire: close interrupted runs", "err", err)
 	}
 	s.wg.Go(func() {
@@ -161,7 +162,9 @@ func (s *Service) tick(ctx context.Context, now time.Time) error {
 	if slot <= done && done <= now.UnixMilli() { // done is later if the clock was set back
 		return nil
 	}
-	if _, err := s.usableModel(ctx, sys); sys.LiveEnabled && err == nil {
+	_, err = s.usableModel(ctx, sys)
+	run := sys.LiveEnabled && err == nil
+	if run {
 		if c.quiet(now) {
 			return nil // when they end, that's a new slot
 		}
@@ -169,28 +172,27 @@ func (s *Service) tick(ctx context.Context, now time.Time) error {
 			return nil // still running; it's due as soon as that ends
 		}
 		defer s.end()
-	} else {
-		sys.LiveEnabled = false
 	}
 	// Mark it first: if a refresh ever brings the server down, it won't be
 	// started again right after.
 	if err := s.Store.SetLiveSlot(ctx, slot); err != nil {
 		return err
 	}
-	if sys.LiveEnabled {
+	if run {
 		s.refresh(ctx, false)
 	}
 	return nil
 }
 
-// Rescheduled is called when the admin turns Live Wire on or changes its
-// times, so that the next refresh is the next one on the new schedule.
-func (s *Service) Rescheduled(ctx context.Context) error {
-	sys, err := s.Store.GetSystemSettings(ctx)
-	if err != nil {
-		return err
+// SettingsChanged is called when the admin saved settings. If they turned Live
+// Wire on or changed its times, the next refresh is the next one on the new
+// schedule.
+func (s *Service) SettingsChanged(ctx context.Context, old, sys store.SystemSettings) error {
+	c := scheduleOf(sys)
+	if sys.LiveEnabled == old.LiveEnabled && c == scheduleOf(old) {
+		return nil
 	}
-	return s.Store.SetLiveSlot(ctx, scheduleOf(sys).last(time.Now()).UnixMilli())
+	return s.Store.SetLiveSlot(ctx, c.last(time.Now()).UnixMilli())
 }
 
 // RunNow starts a refresh in the background, whatever the time.
@@ -240,7 +242,6 @@ type refresh struct {
 	sys        store.SystemSettings
 	model      *store.Model
 	run        *store.LiveRun
-	manual     bool
 	gate       *fetch.Gate
 	modelTurns chan struct{}
 	down       atomic.Pointer[errModelDown] // set once the model can't be used
@@ -266,7 +267,7 @@ func (s *Service) refresh(ctx context.Context, manual bool) {
 		s.Log.Error("live wire: start", "err", err)
 		return
 	}
-	r := &refresh{Service: s, run: run, manual: manual, gate: fetch.NewGate(maxFetches, maxFetchesPerSite),
+	r := &refresh{Service: s, run: run, gate: fetch.NewGate(maxFetches, maxFetchesPerSite),
 		feedTexts: map[int64]map[string]string{}, written: map[string]*written{}}
 	err = r.do(ctx)
 	var down *errModelDown
@@ -276,7 +277,7 @@ func (s *Service) refresh(ctx context.Context, manual bool) {
 	case errors.Is(ctx.Err(), context.DeadlineExceeded):
 		run.Error = "The refresh took too long and was stopped."
 	case ctx.Err() != nil:
-		run.Error = "The server restarted during this refresh."
+		run.Error = restarted
 	case err != nil:
 		run.Error = "Something went wrong; see the server's log."
 	}
@@ -329,6 +330,7 @@ func (r *refresh) do(ctx context.Context) error {
 	}
 	r.forgetTrouble(perUser)
 	ready := r.readArticles(ctx, perUser)
+	r.feedTexts = nil // the rest can take hours
 	for _, u := range users {
 		var items []*candidate
 		for _, it := range perUser[u] {
@@ -369,7 +371,7 @@ func (r *refresh) readSources(ctx context.Context) error {
 	var wg sync.WaitGroup
 	var down *errModelDown
 	for _, src := range sources {
-		if !r.manual && src.RetryAt > store.Now() {
+		if !r.run.Manual && src.RetryAt > store.Now() {
 			continue
 		}
 		r.run.Sources++
@@ -545,7 +547,7 @@ func (r *refresh) newFromFeed(ctx context.Context, src *store.LiveSource) (int, 
 		item := store.LiveItem{Key: key, URL: it.URL, Title: it.Title, Excerpt: shorten(it.Text, maxExcerpt), ImageURL: it.ImageURL,
 			PublishedAt: it.Published.UnixMilli(), Undated: undated}
 		// The page has other items on it, so better go by what the feed says.
-		if strings.Contains(key, "#") {
+		if _, shared := sharedPage(key); shared {
 			item.Body = texts[key]
 		}
 		items = append(items, item)
@@ -557,14 +559,7 @@ func (r *refresh) newFromFeed(ctx context.Context, src *store.LiveSource) (int, 
 	return n, check, err
 }
 
-func (r *refresh) itemCap() int {
-	if r.sys.LiveItemCap < 1 {
-		return store.DefaultSystemSettings().LiveItemCap
-	}
-	return r.sys.LiveItemCap
-}
-
-// newItems lists what's new for a person: at most the newest itemCap items
+// newItems lists what's new for a person: at most the newest LiveItemCap items
 // per source. Any others are passed over for good, so someone who just
 // followed a source, or missed some refreshes, isn't flooded.
 func (r *refresh) newItems(ctx context.Context, userID int64) ([]*store.LiveItem, error) {
@@ -581,7 +576,7 @@ func (r *refresh) newItems(ctx context.Context, userID int64) ([]*store.LiveItem
 			continue // also in another of their feeds
 		}
 		keys[it.Key] = true
-		if perSource[it.SourceID]++; perSource[it.SourceID] > r.itemCap() {
+		if perSource[it.SourceID]++; perSource[it.SourceID] > r.sys.LiveItemCap {
 			over = append(over, it.Key)
 			continue
 		}

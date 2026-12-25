@@ -1,3 +1,5 @@
+import type { ReasoningEffort, ReasoningMode } from "./types";
+
 /**
  * Downscale and re-encode a photo in the browser before upload. Drawing to a
  * canvas drops all metadata, including EXIF GPS location.
@@ -82,7 +84,20 @@ export function soon(ts: number, now = Date.now()): string {
   return `${d.toLocaleDateString(undefined, { weekday: "long" })} at ${time}`;
 }
 
-/** The site an address is on, e.g. "nypost.com". */
+export const effortLabels: Record<ReasoningEffort, string> = { "": "", none: "Off", low: "Low", medium: "Medium", high: "High" };
+
+/** What can be picked for a model that reasons, lowest first. */
+export function effortChoices(mode: ReasoningMode): ReasoningEffort[] {
+  return mode === "toggle" ? ["none", "low", "medium", "high"] : ["low", "medium", "high"];
+}
+
+/** The setting in use: if none that the model has is picked, its lowest. The server applies the same rule. */
+export function shownEffort(mode: ReasoningMode, effort: ReasoningEffort): ReasoningEffort {
+  const choices = effortChoices(mode);
+  return choices.includes(effort) ? effort : choices[0];
+}
+
+/** The site an address is on, e.g. "nypost.com", or "" if it isn't one. */
 export function siteName(url: string): string {
   try {
     return new URL(url).hostname.replace(/^www\./, "");

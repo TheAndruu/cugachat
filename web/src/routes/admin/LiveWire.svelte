@@ -5,7 +5,7 @@
   import { api } from '../../lib/api';
   import { app } from '../../lib/app.svelte';
   import type { AdminLive, AdminModel, LiveRun, LiveSource, ReasoningEffort, SystemSettings } from '../../lib/types';
-  import { siteName, soon, timeAgo } from '../../lib/util';
+  import { effortChoices, effortLabels, shownEffort, siteName, soon, timeAgo } from '../../lib/util';
 
   let live = $state<AdminLive | null>(null);
   let models = $state<AdminModel[]>([]);
@@ -15,12 +15,8 @@
   const usable = $derived(models.filter((m) => m.enabled && m.available && m.provider_configured));
   const model = $derived(models.find((m) => m.id === s?.live_model_id));
   // The same choices and default as in a chat.
-  const efforts = $derived<[ReasoningEffort, string][]>(
-    model?.reasoning
-      ? [...(model.reasoning === 'toggle' ? [['none', 'Off'] as [ReasoningEffort, string]] : []), ['low', 'Low'], ['medium', 'Medium'], ['high', 'High']]
-      : [],
-  );
-  const effort = $derived(efforts.some(([k]) => k === s?.live_reasoning_effort) ? s!.live_reasoning_effort : efforts[0]?.[0]);
+  const efforts = $derived(model?.reasoning ? effortChoices(model.reasoning) : []);
+  const effort = $derived(s && model?.reasoning ? shownEffort(model.reasoning, s.live_reasoning_effort) : undefined);
 
   const intervals: [number, string][] = [
     [30, '30 minutes'],
@@ -140,7 +136,7 @@
         <div>
           <label class="label" for="le">Thinking level</label>
           <select id="le" class="input" value={effort} disabled={!efforts.length} onchange={(e) => save({ live_reasoning_effort: e.currentTarget.value as ReasoningEffort })}>
-            {#each efforts as [k, label] (k)}<option value={k}>{label}</option>{:else}<option>{model ? 'No setting for this model' : '—'}</option>{/each}
+            {#each efforts as e (e)}<option value={e}>{effortLabels[e]}</option>{:else}<option>{model ? 'No setting for this model' : '—'}</option>{/each}
           </select>
           {#if efforts.length}<p class="mt-1 text-xs text-muted">Higher levels cost more and take longer.</p>{/if}
         </div>

@@ -1,5 +1,6 @@
 import { Marked, type Tokens } from 'marked';
 import DOMPurify from 'dompurify';
+import { siteName } from './util';
 
 // Heavy renderers load on first use so the initial bundle stays small on phones.
 type Hljs = typeof import('highlight.js/lib/common').default;
@@ -98,17 +99,10 @@ DOMPurify.addHook('afterSanitizeElements', (node) => {
 
 // Some models (e.g. gpt-oss) cite as 【https://…】; turn those into links.
 const BRACKET_CITE_RE = /【\s*(https?:\/\/[^\s】]+)\s*】/g;
-function citeLabel(url: string) {
-  try {
-    return new URL(url).hostname.replace(/^www\./, '');
-  } catch {
-    return 'source';
-  }
-}
 
 export function renderMarkdown(md: string): string {
   const math: string[] = [];
-  md = md.replace(BRACKET_CITE_RE, (_, url) => ` [${citeLabel(url)}](${url})`);
+  md = md.replace(BRACKET_CITE_RE, (_, url) => ` [${siteName(url) || 'source'}](${url})`);
   const src = md.replace(MATH_RE, (_, d1, d2, inl) => {
     math.push(renderMath(d1 ?? d2 ?? inl, inl === undefined));
     return `\u0000MATH${math.length - 1}\u0000`;

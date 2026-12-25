@@ -252,6 +252,23 @@ func (h *harness) setupAdmin() (*http.Client, int64) {
 	return admin, zdrID
 }
 
+// addUser creates a user and gets them past their temporary password.
+func (h *harness) addUser(admin *http.Client, name string) *http.Client {
+	h.t.Helper()
+	var created struct {
+		TemporaryPassword string `json:"temporary_password"`
+	}
+	h.do(admin, "POST", "/api/admin/users", map[string]string{"username": name}, &created)
+	c := h.client()
+	if code := h.do(c, "POST", "/api/login", map[string]string{"username": name, "password": created.TemporaryPassword}, nil); code != 200 {
+		h.t.Fatalf("log in %s: %d", name, code)
+	}
+	if code := h.do(c, "POST", "/api/me/password", map[string]string{"current_password": created.TemporaryPassword, "new_password": "long-enough-pw"}, nil); code >= 300 {
+		h.t.Fatalf("change %s's password: %d", name, code)
+	}
+	return c
+}
+
 func (h *harness) newChat(c *http.Client) string {
 	var conv store.Conversation
 	h.do(c, "POST", "/api/conversations", map[string]any{}, &conv)

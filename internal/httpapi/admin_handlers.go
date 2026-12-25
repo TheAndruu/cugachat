@@ -563,12 +563,9 @@ func (s *Server) adminSetSettings(w http.ResponseWriter, r *http.Request) {
 		s.internalError(w, r, err)
 		return
 	}
-	if st.LiveEnabled != old.LiveEnabled || st.LiveIntervalMinutes != old.LiveIntervalMinutes ||
-		st.LiveQuietStart != old.LiveQuietStart || st.LiveQuietEnd != old.LiveQuietEnd {
-		if err := s.Live.Rescheduled(r.Context()); err != nil {
-			s.internalError(w, r, err)
-			return
-		}
+	if err := s.Live.SettingsChanged(r.Context(), old, st); err != nil {
+		s.internalError(w, r, err)
+		return
 	}
 	writeJSON(w, http.StatusOK, st)
 }

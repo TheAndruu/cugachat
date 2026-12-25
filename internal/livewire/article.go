@@ -51,6 +51,14 @@ type article struct {
 // the article is for subscribers.
 var lockedRe = regexp.MustCompile(`(?i)"isAccessibleForFree"\s*:\s*"?false|<meta[^>]+content_tier["'][^>]+content=["']locked|<meta[^>]+content=["']locked["'][^>]+content_tier`)
 
+// locked reports whether a page says that it needs a subscription. Looking for
+// the words first is a lot faster: the expression alone takes longer than
+// finding the article.
+func locked(body []byte) bool {
+	low := bytes.ToLower(body)
+	return (bytes.Contains(low, []byte("isaccessibleforfree")) || bytes.Contains(low, []byte("content_tier"))) && lockedRe.Match(body)
+}
+
 // statusErr sorts HTTP errors into the kinds above; others are temporary.
 func statusErr(err error) error {
 	var se *fetch.StatusError
@@ -93,7 +101,7 @@ func readArticle(ctx context.Context, f *fetch.Fetcher, rawURL string) (a *artic
 	a = &article{}
 	switch {
 	case resp.Type == "text/html" || resp.Type == "application/xhtml+xml":
-		if lockedRe.Match(resp.Body) {
+		if locked(resp.Body) {
 			return nil, errLocked
 		}
 		doc, err := readability.FromReader(bytes.NewReader(resp.Body), resp.URL)

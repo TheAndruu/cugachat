@@ -107,8 +107,8 @@ func TestCompare(t *testing.T) {
 	if !slices.Equal(got, []string{"Storm floods three towns", "The library is closed on Monday, 3:15 PM update."}) {
 		t.Errorf("changed: %q", got)
 	}
-	if n.before[0] != "Storm nears the east coast" || !slices.Equal(n.gone, []string{"The library is closed on Friday, 3:15 PM update."}) {
-		t.Errorf("before %v, gone %q", n.before, n.gone)
+	if n.fresh[0].before != "Storm nears the east coast" || !slices.Equal(n.gone, []string{"The library is closed on Friday, 3:15 PM update."}) {
+		t.Errorf("gone %q", n.gone)
 	}
 	req := n.request(7, maxFreshChars, at)
 	for _, want := range []string{"at most 7 stories", "Last read: Thursday, December 24", "[1→] Storm floods three towns\n    Before: Storm nears the east coast\n", "[2] The library is closed on Monday", "- The library is closed on Friday"} {
@@ -177,9 +177,9 @@ func TestShortStatuses(t *testing.T) {
 				now := at.Add(time.Duration(i+1) * 2 * time.Hour)
 				n := compare(mem, readAt.UnixMilli(), pages[status], "https://example.com/news/")
 				if want := i == 1 || i == 2; !want && len(n.fresh)+len(n.gone) > 0 {
-					t.Errorf("%s, %s still %s: %q", name, c[0], status, show(&page{passages: n.fresh}))
-				} else if want && (len(n.fresh) != 1 || !strings.Contains(n.fresh[0].full(), c[0]) || !strings.Contains(n.fresh[0].full(), status) || !strings.Contains(n.before[0], c[0]) || len(n.gone) > 0) {
-					t.Errorf("%s, %s now %s: %q, before %v, gone %q", name, c[0], status, show(&page{passages: n.fresh}), n.before, n.gone)
+					t.Errorf("%s, %s still %s: %q", name, c[0], status, showNews(n))
+				} else if want && (len(n.fresh) != 1 || !strings.Contains(n.fresh[0].full(), c[0]) || !strings.Contains(n.fresh[0].full(), status) || !strings.Contains(n.fresh[0].before, c[0]) || len(n.gone) > 0) {
+					t.Errorf("%s, %s now %s: %q, gone %q", name, c[0], status, showNews(n), n.gone)
 				}
 				mem, readAt = remembered(mem, pages[status], now), now
 			}
@@ -192,15 +192,15 @@ func TestShortStatuses(t *testing.T) {
 		{`<dl><dt>Next council meeting</dt><dd>01/15/2027</dd></dl>`, `<dl><dt>Next council meeting</dt><dd>02/20/2027</dd></dl>`, "Next council meeting | 02/20/2027"},
 	} {
 		if n := compare(remembered(nil, pageOf(c[0]), at), at.UnixMilli(), pageOf(c[1]), "https://example.com/news/"); len(n.fresh) != 1 || n.fresh[0].full() != c[2] {
-			t.Errorf("%s: %q", c[1], show(&page{passages: n.fresh}))
+			t.Errorf("%s: %q", c[1], showNews(n))
 		}
 	}
 	// The same words elsewhere can mean nothing, or that there's trouble in
 	// another place. The model gets to see where they were.
 	const delays = `<p>Delays due to signal problems</p>`
 	line5, line7 := pageOf(`<h3>Line 5</h3>`+delays), pageOf(`<h3>Line 7</h3>`+delays)
-	if n := compare(remembered(nil, line5, at), at.UnixMilli(), line7, "https://example.com/news/"); len(n.fresh) != 1 || n.before[0] != "Line 5 | Delays due to signal problems" || len(n.gone) > 0 {
-		t.Errorf("another line: %q, before %v, gone %q", show(&page{passages: n.fresh}), n.before, n.gone)
+	if n := compare(remembered(nil, line5, at), at.UnixMilli(), line7, "https://example.com/news/"); len(n.fresh) != 1 || n.fresh[0].before != "Line 5 | Delays due to signal problems" || len(n.gone) > 0 {
+		t.Errorf("another line: %q, gone %q", showNews(n), n.gone)
 	}
 	// It's also news if the same happens again another day, in the same words.
 	quiet, keys := pageOf(`<p>`+filler+`</p>`), map[string]bool{}
@@ -229,14 +229,14 @@ func TestShortStatuses(t *testing.T) {
 		{`<div><div>Wed</div><div>Dec 23</div></div>`, `<div><div>Thu</div><div>Dec 24</div></div>`},
 	} {
 		if n := compare(remembered(nil, pageOf(c[0]), at), at.UnixMilli(), pageOf(c[1]), "https://example.com/news/"); len(n.fresh) > 0 {
-			t.Errorf("%s: %q", c[1], show(&page{passages: n.fresh}))
+			t.Errorf("%s: %q", c[1], showNews(n))
 		}
 	}
 	// Headlines that take turns aren't news, even with a colon.
 	const live, opinion = `<h3><a href="/a">Live: Storm nears the coast</a></h3>`, `<h3><a href="/b">Live: Mayor speaks to voters</a></h3>`
 	mem := remembered(remembered(nil, pageOf(live), at), pageOf(opinion), at.Add(time.Hour))
 	if n := compare(mem, at.Add(time.Hour).UnixMilli(), pageOf(live), "https://example.com/news/"); len(n.fresh) > 0 {
-		t.Errorf("a headline is back: %q", show(&page{passages: n.fresh}))
+		t.Errorf("a headline is back: %q", showNews(n))
 	}
 }
 
@@ -261,7 +261,7 @@ func TestParseNews(t *testing.T) {
 <h2>Notices for residents</h2><p>The library is closed on Friday.</p><p>It reopens on Monday morning.</p>
 <h3><a href="/b">Storm floods three towns</a></h3><p><a href="/news/#top">Everything on this page again</a></p>`)
 	n := compare(nil, 0, p, "https://example.com/news/")
-	n.before[5] = "Storm nears the east coast"
+	n.fresh[5].before = "Storm nears the east coast"
 	parse := func(s string) []store.LiveItem {
 		t.Helper()
 		items, err := n.parseNews(s, 10, now)
@@ -422,21 +422,7 @@ func TestUnchangedPage(t *testing.T) {
 func TestPageSource(t *testing.T) {
 	r := newRig(t)
 	set := func(path, body string) {
-		r.site.mu.Lock()
-		r.site.html[path] = "<html><head><title>Town</title></head><body><p>" + strings.Repeat(filler, 2) + "</p>" + body + "</body></html>"
-		r.site.mu.Unlock()
-	}
-	follow := func(user int64) {
-		if err := r.Store.AddLiveSource(t.Context(), user, store.NewLiveSource{URL: r.site.URL + "/town", Title: "town", Page: true}); err != nil {
-			t.Fatal(err)
-		}
-	}
-	source := func(user int64) *store.LiveSource {
-		list, err := r.Store.LiveSourcesFor(t.Context(), user)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return list[0]
+		r.site.page(path, "<html><head><title>Town</title></head><body><p>"+strings.Repeat(filler, 2)+"</p>"+body+"</body></html>")
 	}
 	links := func(user int64) (out []string) {
 		list, err := r.Store.ListLiveEntries(t.Context(), user, 0, 50)
@@ -448,17 +434,14 @@ func TestPageSource(t *testing.T) {
 		}
 		return out
 	}
-	article := func(published string) string {
-		return `<html><head><meta property="article:published_time" content="` + published + `"></head><body><article><p>` + strings.Repeat(filler, 4) + `</p></article></body></html>`
-	}
 	yesterday := time.Now().Add(-24 * time.Hour)
-	r.site.html["/bridge"] = article(yesterday.Format(time.RFC3339))
-	r.site.html["/old"] = article("2020-01-01T00:00:00Z")
+	r.site.html["/bridge"] = articlePage(yesterday.Format(time.RFC3339))
+	r.site.html["/old"] = articlePage("2020-01-01T00:00:00Z")
 
 	const bridge, old, notice = `<h3><a href="/bridge">NEWS bridge opens downtown</a></h3>`, `<h3><a href="/old">NEWS history of the town</a></h3>`, `<p>NEWS the library is closed on Friday.</p>`
 	set("/town", bridge+old+notice)
 	ann := r.user("ann")
-	follow(ann)
+	r.followPage(ann, "/town")
 	if run := r.run(false); run.Items != 3 || run.Entries != 2 || run.Failed != 0 {
 		t.Fatalf("first run: %+v", run)
 	}
@@ -495,7 +478,7 @@ func TestPageSource(t *testing.T) {
 	if run := r.run(false); run.Failed != 1 || run.Entries != 0 {
 		t.Errorf("useless answer: %+v", run)
 	}
-	if s := source(ann); !strings.Contains(s.Error, "what's new") {
+	if s := r.sources(ann)[0]; !strings.Contains(s.Error, "what's new") {
 		t.Errorf("error: %q", s.Error)
 	}
 	r.model.failPage = false
@@ -505,20 +488,18 @@ func TestPageSource(t *testing.T) {
 	r.site.html["/town"] = "<html><body>Please wait</body></html>"
 	r.site.mu.Unlock()
 	r.run(true)
-	if s := source(ann); !strings.Contains(s.Error, "without any text") {
+	if s := r.sources(ann)[0]; !strings.Contains(s.Error, "without any text") {
 		t.Errorf("error: %q", s.Error)
 	}
-	r.site.mu.Lock()
-	r.site.html["/town"] = saved
-	r.site.mu.Unlock()
-	if run := r.run(true); run.Entries != 1 || source(ann).Error != "" {
-		t.Errorf("after recovering: %+v, %q", run, source(ann).Error)
+	r.site.page("/town", saved)
+	if run := r.run(true); run.Entries != 1 || r.sources(ann)[0].Error != "" {
+		t.Errorf("after recovering: %+v, %q", run, r.sources(ann)[0].Error)
 	}
 
 	// Someone new gets this week's news without the page being read again.
 	asked := r.model.pages
 	bob := r.user("bob")
-	follow(bob)
+	r.followPage(bob, "/town")
 	r.run(false)
 	if got := links(bob); len(got) != 4 || r.model.pages != asked {
 		t.Errorf("bob's entries link to %q; asked %d more times", got, r.model.pages-asked)
@@ -527,11 +508,19 @@ func TestPageSource(t *testing.T) {
 	// If the model is down, the page is compared again later.
 	set("/town", saved+`<p>NEWS council votes on the budget.</p>`)
 	r.model.err = &provider.APIError{Status: 402, Message: "out of credit"}
-	if run := r.run(false); run.Error == "" || run.Failed != 0 || source(ann).Error != "" {
-		t.Errorf("model down: %+v, %q", run, source(ann).Error)
+	if run := r.run(false); run.Error == "" || run.Failed != 0 || r.sources(ann)[0].Error != "" {
+		t.Errorf("model down: %+v, %q", run, r.sources(ann)[0].Error)
 	}
 	r.model.err = nil
 	if run := r.run(false); run.Entries != 2 {
 		t.Errorf("model back: %+v", run)
 	}
+}
+
+func showNews(n *news) string {
+	p := &page{}
+	for _, c := range n.fresh {
+		p.passages = append(p.passages, c.passage)
+	}
+	return strings.Join(show(p), "\n")
 }

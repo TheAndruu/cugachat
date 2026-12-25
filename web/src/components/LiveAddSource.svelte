@@ -2,7 +2,7 @@
   import Icon from './Icon.svelte';
   import { api } from '../lib/api';
   import type { LivePreview } from '../lib/types';
-  import { siteName, timeAgo } from '../lib/util';
+  import { timeAgo } from '../lib/util';
 
   // Checks an address and shows what's there before anything is added.
   let { added, onAdd }: { added: (url: string) => boolean; onAdd: (url: string) => Promise<void> } = $props();
@@ -79,7 +79,7 @@
     <div class="flex items-start gap-3">
       <div class="min-w-0 flex-1">
         <div class="text-sm font-medium">{f.title}</div>
-        <div class="truncate text-xs text-muted">{f.page ? 'No feed, reads the page: ' : ''}{f.url.replace(/^https?:\/\/(www\.)?/, '') || siteName(f.url)}</div>
+        <div class="truncate text-xs text-muted">{f.page ? 'No feed, reads the page: ' : ''}{f.url.replace(/^https?:\/\/(www\.)?/, '')}</div>
       </div>
       {#if added(f.url)}
         <span class="flex shrink-0 items-center gap-1 py-1 text-sm text-ok"><Icon name="check" size={16} /> Added</span>

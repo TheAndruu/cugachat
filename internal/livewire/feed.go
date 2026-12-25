@@ -202,10 +202,10 @@ func parseXML(body []byte) (*element, error) {
 			top.text.Write(t)
 		}
 	}
-	for _, k := range root.kids {
-		return k, nil
+	if len(root.kids) == 0 {
+		return nil, errNotFeed
 	}
-	return nil, errNotFeed
+	return root.kids[0], nil
 }
 
 // ParseFeed reads RSS (0.9x, 1.0 and 2.0) and Atom. base is the feed's
@@ -468,6 +468,13 @@ func hashKey(s string) string {
 	return "#" + hex.EncodeToString(sum[:6])
 }
 
+// sharedPage takes a key that ends with a hashKey apart. shared is false for
+// one that's only a link.
+func sharedPage(key string) (page string, shared bool) {
+	page, _, shared = strings.Cut(key, "#")
+	return page, shared
+}
+
 // itemKeys returns the key of each of a feed's items. That's their link, so the
 // same story in two feeds is recognized. But in some feeds, such as those of a
 // changelog or a list of alerts, many items link to the same page. Those are
@@ -478,7 +485,7 @@ func hashKey(s string) string {
 func (f *Feed) itemKeys(feedURL string, stored map[string]store.LiveItem) []string {
 	shared := map[string]bool{itemKey(feedURL): true, itemKey(f.SiteURL): true}
 	for k := range stored {
-		if page, _, found := strings.Cut(k, "#"); found {
+		if page, ok := sharedPage(k); ok {
 			shared[page] = true
 		}
 	}

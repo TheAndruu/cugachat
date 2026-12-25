@@ -112,3 +112,5 @@ INSERT INTO usage_new (id, user_id, message_id, model_name, kind, prompt_tokens,
 DROP TABLE usage;
 ALTER TABLE usage_new RENAME TO usage;
 CREATE INDEX usage_created ON usage(created_at);
+-- Deleting a message looks here for its usage. Live Wire's calls have none.
+CREATE INDEX usage_message ON usage(message_id) WHERE message_id IS NOT NULL;

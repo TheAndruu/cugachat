@@ -23,7 +23,7 @@ import (
 // Preview is a source someone can add, checked and ready to show them.
 type Preview struct {
 	URL     string `json:"url"`
-	SiteURL string `json:"site_url"`
+	SiteURL string `json:"-"`
 	Title   string `json:"title"`
 	// Page is true if there's no feed, so the page itself would be read.
 	Page  bool          `json:"page"`
@@ -91,7 +91,7 @@ func (s *Service) Probe(ctx context.Context, raw string) ([]Preview, error) {
 		return nil, &RefusedError{"Enter the address of a website or feed, such as example.com."}
 	}
 
-	p := &probe{Service: s, gate: fetch.NewGate(maxFetches, maxProbesPerSite), tried: map[string]bool{raw: true}}
+	p := &probe{Service: s, gate: fetch.NewGate(maxFetches, maxProbesPerSite), tried: map[string]bool{raw: true}, articles: map[string]func() error{}}
 	resp, err := s.Fetcher.Get(ctx, raw, feedHeader, maxPageBytes)
 	if errors.Is(err, fetch.ErrBlocked) {
 		return nil, &RefusedError{"Addresses on your own network can't be used."}
@@ -132,11 +132,7 @@ func (s *Service) Probe(ctx context.Context, raw string) ([]Preview, error) {
 		// The usual places tend to have the same feed, so one is enough. It
 		// covers the whole site, unlike most of the others, so it's first.
 		found = distinct(slices.Concat(usual[:min(1, len(usual))], linked, listed))
-		for _, err := range []error{err1, err2, err3} {
-			if refused == nil {
-				refused = err
-			}
-		}
+		refused = cmp.Or(refused, err1, err2, err3)
 	}
 	// Without a feed, the page itself may do. That includes a feed that's
 	// empty or closed, and ones that are about something else, as when a
@@ -145,20 +141,17 @@ func (s *Service) Probe(ctx context.Context, raw string) ([]Preview, error) {
 		preview, err := p.checkPage(ctx, resp)
 		if err == nil {
 			found = append(found, *preview)
-		} else if refused == nil {
-			refused = err
+		} else {
+			refused = cmp.Or(refused, err)
 		}
 	}
 	if len(found) > 0 {
 		return s.remember(found), nil
 	}
-	switch {
-	case ctx.Err() != nil:
-		refused = &RefusedError{refusedLater}
-	case refused == nil:
-		refused = &RefusedError{reason}
+	if ctx.Err() != nil {
+		return nil, &RefusedError{refusedLater}
 	}
-	return nil, refused
+	return nil, cmp.Or[error](refused, &RefusedError{reason})
 }
 
 func refusal(err error) string {
@@ -176,6 +169,9 @@ type probe struct {
 	*Service
 	gate  *fetch.Gate
 	tried map[string]bool // addresses, so none is read twice
+
+	articlesMu sync.Mutex
+	articles   map[string]func() error // by address: reads it once
 }
 
 // checkFeeds returns those of the addresses that are usable feeds, in order,
@@ -229,9 +225,7 @@ func (p *probe) checkFeeds(ctx context.Context, urls []string, known bool) (foun
 			found = append(found, *r.preview)
 		}
 		links = append(links, r.links...)
-		if refused == nil {
-			refused = r.err
-		}
+		refused = cmp.Or(refused, r.err)
 	}
 	if found = distinct(found); len(found) > 0 {
 		refused = nil
@@ -299,13 +293,7 @@ func (p *probe) tryArticles(ctx context.Context, sample []FeedItem) []error {
 	var wg sync.WaitGroup
 	for i, it := range sample {
 		wg.Go(func() {
-			leave, err := p.gate.Enter(ctx, it.URL)
-			if err != nil {
-				errs[i] = err
-				return
-			}
-			defer leave()
-			_, err = readArticle(ctx, p.Fetcher, it.URL)
+			err := p.tryArticle(ctx, it.URL)
 			if errors.Is(err, errNoText) && len(it.Text) >= minArticleChars {
 				err = nil // the feed itself has enough
 			}
@@ -314,6 +302,27 @@ func (p *probe) tryArticles(ctx context.Context, sample []FeedItem) []error {
 	}
 	wg.Wait()
 	return errs
+}
+
+// tryArticle opens an article, but only once: many sites have the same feed at
+// several addresses.
+func (p *probe) tryArticle(ctx context.Context, url string) error {
+	p.articlesMu.Lock()
+	try := p.articles[url]
+	if try == nil {
+		try = sync.OnceValue(func() error {
+			leave, err := p.gate.Enter(ctx, url)
+			if err != nil {
+				return err
+			}
+			defer leave()
+			_, err = readArticle(ctx, p.Fetcher, url)
+			return err
+		})
+		p.articles[url] = try
+	}
+	p.articlesMu.Unlock()
+	return try()
 }
 
 // tally counts how many articles could be read, were locked, and might work
@@ -335,7 +344,7 @@ func tally(errs []error) (readable, locked, temporary int) {
 // checkPage sees if a page can be followed by itself. Its stories may be
 // behind links, as on a news site, or on the page, such as a list of notices.
 func (p *probe) checkPage(ctx context.Context, resp *fetch.Response) (*Preview, error) {
-	if lockedRe.Match(resp.Body) {
+	if locked(resp.Body) {
 		return nil, &RefusedError{refusedLocked}
 	}
 	pg := readPage(resp)
@@ -584,7 +593,7 @@ func (s *Service) remember(list []Preview) []Preview {
 	return list
 }
 
-// Confirm returns the preview of a feed address that Probe returned, checking
+// Confirm returns the preview of a source's address that Probe returned, checking
 // it again if that was a while ago.
 func (s *Service) Confirm(ctx context.Context, feedURL string) (*Preview, error) {
 	s.mu.Lock()

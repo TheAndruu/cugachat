@@ -187,7 +187,7 @@ func (s *Service) summarizer(p StartParams, sys store.SystemSettings, prevProvid
 		if m := s.usableModelNamed(ctx, sys, prevProvider, prevModel); m != nil {
 			model, useTools = m, prevUsedTools && m.SupportsTools
 		}
-		ctx, cancel := context.WithTimeout(ctx, patience(model, 3*time.Minute))
+		ctx, cancel := context.WithTimeout(ctx, Patience(model, 3*time.Minute))
 		defer cancel()
 		prov, apiKey, err := s.Connect(ctx, model.Provider)
 		if err != nil {
@@ -231,7 +231,7 @@ func (s *Service) summarizer(p StartParams, sys store.SystemSettings, prevProvid
 			s.Log.Warn("summarizing failed", "conversation", p.Conv.ID, "model", model.Name, "err", err)
 			return "", "", err
 		}
-		text := strings.TrimSpace(thinkRe.ReplaceAllString(res.Content, ""))
+		text := strings.TrimSpace(StripThinking(res.Content))
 		if text == "" {
 			return "", "", errors.New("the model returned an empty summary")
 		}

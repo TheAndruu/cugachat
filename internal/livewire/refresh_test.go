@@ -173,6 +173,10 @@ func picture(w, h int) []byte {
 	return b.Bytes()
 }
 
+func articlePage(published string) string {
+	return `<html><head><meta property="article:published_time" content="` + published + `"></head><body><article><p>` + strings.Repeat(filler, 4) + `</p></article></body></html>`
+}
+
 func newSite(t *testing.T) *site {
 	s := &site{feeds: map[string][]string{}, times: map[string]time.Time{}, texts: map[string]string{}, pages: map[string]int{}, html: map[string]string{}, hits: map[string]int{},
 		pic: picture(minImageWidth, minImageHeight)}
@@ -314,18 +318,21 @@ func (r *rig) user(name string, feeds ...string) int64 {
 	return u.ID
 }
 
-func (r *rig) follow(user int64, feed string) {
+func (r *rig) add(user int64, src store.NewLiveSource) {
 	r.t.Helper()
-	if err := r.Store.AddLiveSource(r.t.Context(), user, store.NewLiveSource{URL: r.site.URL + "/feed/" + feed, Title: feed}); err != nil {
+	if err := r.Store.AddLiveSource(r.t.Context(), user, src); err != nil {
 		r.t.Fatal(err)
 	}
 }
 
+func (r *rig) follow(user int64, feed string) {
+	r.t.Helper()
+	r.add(user, store.NewLiveSource{URL: r.site.URL + "/feed/" + feed, Title: feed})
+}
+
 func (r *rig) followPage(user int64, path string) {
 	r.t.Helper()
-	if err := r.Store.AddLiveSource(r.t.Context(), user, store.NewLiveSource{URL: r.site.URL + path, Title: path, Page: true}); err != nil {
-		r.t.Fatal(err)
-	}
+	r.add(user, store.NewLiveSource{URL: r.site.URL + path, Title: path, Page: true})
 }
 
 // sources lists what a person follows, by title.
@@ -686,23 +693,17 @@ func TestBrokenSourceBacksOff(t *testing.T) {
 	r.site.set("post", "Other")
 	ann, bob := r.user("ann", "wire", "post"), r.user("bob", "post")
 	r.site.answer("/feed/wire", 403)
-	source := func(user int64) *store.LiveSource {
-		list, err := r.Store.LiveSourcesFor(t.Context(), user)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return list[len(list)-1] // by title: post, wire
-	}
+	wire := func() *store.LiveSource { return r.sources(ann)[1] } // by title: post, wire
 	if run := r.run(false); run.Failed != 1 || run.Sources != 2 {
 		t.Errorf("run: %+v", run)
 	}
 	r.wantFeed(ann, "Other/1") // the other source still works
 	r.wantFeed(bob, "Other/1")
-	if s := source(ann); !strings.Contains(s.Error, "subscription") || s.RetryAt != 0 {
+	if s := wire(); !strings.Contains(s.Error, "subscription") || s.RetryAt != 0 {
 		t.Errorf("after one failure: %+v", s)
 	}
 	r.run(false) // the next refresh tries again, then it waits longer
-	if s := source(ann); s.RetryAt < store.Now()+3*3_600_000 {
+	if s := wire(); s.RetryAt < store.Now()+3*3_600_000 {
 		t.Errorf("after two failures: %+v", s)
 	}
 	r.run(false)
@@ -713,7 +714,7 @@ func TestBrokenSourceBacksOff(t *testing.T) {
 	r.site.answer("/feed/wire", 0)
 	r.run(true)
 	r.wantFeed(ann, "One/1", "Other/1")
-	if s := source(ann); s.Error != "" || s.RetryAt != 0 || s.Failures != 0 {
+	if s := wire(); s.Error != "" || s.RetryAt != 0 || s.Failures != 0 {
 		t.Errorf("after recovering: %+v", s)
 	}
 }
@@ -724,15 +725,12 @@ func TestWebPageInsteadOfFeed(t *testing.T) {
 	r.site.set("wire", "One")
 	ann := r.user("ann", "wire")
 	r.run(false)
-	r.site.mu.Lock()
-	r.site.html["/feed/wire"] = "<html><head><title>Verifying Device</title></head><body>Please wait</body></html>"
-	r.site.mu.Unlock()
+	r.site.page("/feed/wire", "<html><head><title>Verifying Device</title></head><body>Please wait</body></html>")
 	if run := r.run(false); run.Failed != 1 {
 		t.Errorf("run: %+v", run)
 	}
-	list, err := r.Store.LiveSourcesFor(t.Context(), ann)
-	if err != nil || !strings.Contains(list[0].Error, "blocking automated readers") {
-		t.Errorf("source: %+v, %v", list, err)
+	if s := r.sources(ann)[0]; !strings.Contains(s.Error, "blocking automated readers") {
+		t.Errorf("source: %+v", s)
 	}
 	r.wantFeed(ann, "One/1")
 	r.site.mu.Lock()
@@ -756,9 +754,7 @@ func TestFeedWithOneLink(t *testing.T) {
 	}
 	r.site.page("/alerts", "<html><body><article><p>"+strings.Repeat(filler, 4)+"Everything about every line.</p></article></body></html>")
 	ann := r.user("ann")
-	if err := r.Store.AddLiveSource(t.Context(), ann, store.NewLiveSource{URL: r.site.URL + "/alerts.xml", Title: "Alerts"}); err != nil {
-		t.Fatal(err)
-	}
+	r.add(ann, store.NewLiveSource{URL: r.site.URL + "/alerts.xml", Title: "Alerts"})
 	alerts(1, 3)
 	r.run(false)
 	if got := r.feed(ann); len(got) != 3 {
@@ -794,7 +790,7 @@ func TestUnreadableDate(t *testing.T) {
 	r := newRig(t)
 	r.site.set("wire", "Fine", "Odd")
 	for _, date := range []string{"2026-12-24 10:05:03.0000000000", "2026-12-24T10:05:03.1234567890"} {
-		r.site.page("/Odd", `<html><head><meta property="article:published_time" content="`+date+`"></head><body><article><p>`+strings.Repeat(filler, 4)+`</p></article></body></html>`)
+		r.site.page("/Odd", articlePage(date))
 		a, err := readArticle(t.Context(), r.Fetcher, r.site.URL+"/Odd")
 		if err != nil || len(a.Text) < minArticleChars || !a.Published.IsZero() {
 			t.Errorf("%s: %+v, %v", date, a, err)
@@ -828,9 +824,7 @@ func TestSourceRemovedWhileRead(t *testing.T) {
 	defer srv.Close()
 	r.site.set("sports", "Match")
 	ann, bob := r.user("ann"), r.user("bob")
-	if err := r.Store.AddLiveSource(t.Context(), ann, store.NewLiveSource{URL: srv.URL, Title: "Support group"}); err != nil {
-		t.Fatal(err)
-	}
+	r.add(ann, store.NewLiveSource{URL: srv.URL, Title: "Support group"})
 	go func() {
 		<-reading
 		r.Store.UnfollowLiveSource(context.Background(), ann, 1)
@@ -859,9 +853,7 @@ func TestLogKeepsSourcesPrivate(t *testing.T) {
 	r.site.page("/feed/web-page", "<html><body>Private</body></html>")
 	ann := r.user("ann", "wire", "hangs-up", "forbidden", "web-page")
 	for _, u := range []string{closed.URL + "/private", "https://private-group.invalid/feed", "https://127.0.0.1:1/private"} {
-		if err := r.Store.AddLiveSource(t.Context(), ann, store.NewLiveSource{URL: u, Title: "Private"}); err != nil {
-			t.Fatal(err)
-		}
+		r.add(ann, store.NewLiveSource{URL: u, Title: "Private"})
 	}
 	if run := r.run(false); run.Failed != 6 {
 		t.Errorf("run: %+v", run)
@@ -954,7 +946,7 @@ func TestShutdownKeepsWork(t *testing.T) {
 	r := newRig(t)
 	r.site.set("wire", "One", "Two")
 	ann := r.user("ann", "wire")
-	if err := r.Rescheduled(t.Context()); err != nil { // or it starts one by itself
+	if err := r.Store.SetLiveSlot(t.Context(), store.Now()); err != nil { // or it starts one by itself
 		t.Fatal(err)
 	}
 	ctx, cancel := context.WithCancel(t.Context())
@@ -1170,6 +1162,9 @@ func TestProbeFindsHiddenFeeds(t *testing.T) {
 	if s.hits["/press"]+s.hits["/feedback"]+s.hits["/comments/feed/"] != 0 {
 		t.Error("tried links that can't be feeds")
 	}
+	if n := s.hits["/a"]; n != 2 { // two checks, each with two feeds that have it
+		t.Errorf("opened the same article %d times", n)
+	}
 
 	// The whole site's feed, in one of the usual places, comes first. Only one
 	// of those is offered.
@@ -1237,18 +1232,13 @@ func TestSampleItems(t *testing.T) {
 }
 
 func TestShrinkImage(t *testing.T) {
-	enc := func(w, h int) []byte {
-		var b bytes.Buffer
-		png.Encode(&b, image.NewRGBA(image.Rect(0, 0, w, h)))
-		return b.Bytes()
-	}
-	if _, err := shrinkImage(enc(1, 1)); err == nil {
+	if _, err := shrinkImage(picture(1, 1)); err == nil {
 		t.Error("tracking pixel accepted")
 	}
 	if _, err := shrinkImage([]byte("<svg xmlns='http://www.w3.org/2000/svg'/>")); err == nil {
 		t.Error("svg accepted")
 	}
-	b, err := shrinkImage(enc(400, 300))
+	b, err := shrinkImage(picture(400, 300))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1259,7 +1249,7 @@ func TestShrinkImage(t *testing.T) {
 	shrinking.Lock()
 	done := make(chan bool)
 	go func() {
-		shrinkImage(enc(400, 300))
+		shrinkImage(picture(400, 300))
 		close(done)
 	}()
 	select {

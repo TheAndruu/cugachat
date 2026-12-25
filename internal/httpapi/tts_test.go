@@ -131,13 +131,7 @@ func TestTextToSpeech(t *testing.T) {
 	}
 
 	// Any user can have text read; only admins reach the settings.
-	var created struct {
-		TemporaryPassword string `json:"temporary_password"`
-	}
-	h.do(admin, "POST", "/api/admin/users", map[string]string{"username": "kid", "display_name": "Kid"}, &created)
-	kid := h.client()
-	h.do(kid, "POST", "/api/login", map[string]string{"username": "kid", "password": created.TemporaryPassword}, nil)
-	h.do(kid, "POST", "/api/me/password", map[string]string{"current_password": created.TemporaryPassword, "new_password": "kids-new-password"}, nil)
+	kid := h.addUser(admin, "kid")
 	if code, ctype, out := h.post(kid, "/api/tts/speak", hello); code != 200 || ctype != "audio/mpeg" || out != "mp3-bytes" {
 		t.Fatalf("speak: %d %s %s", code, ctype, out)
 	}

@@ -131,6 +131,7 @@ func readPage(resp *fetch.Response) *page {
 		// Pages for phones and computers in one often have everything twice.
 		if k := x.key() + " " + x.Link; !known[k] {
 			known[k] = true
+			x.box = nil // it would keep the whole page in memory
 			all = append(all, x)
 		}
 	}
@@ -241,19 +242,15 @@ func (r *pageReader) children(n *html.Node, link string, pre bool) {
 
 // isDataRow tells the rows of a real table from tables used for layout.
 func isDataRow(tr *html.Node) bool {
-	chars, nested := 0, false
-	var visit func(*html.Node)
-	visit = func(n *html.Node) {
+	chars := 0
+	for n := range tr.Descendants() {
 		if n.Type == html.TextNode {
 			chars += len(oneLine(n.Data))
-		}
-		nested = nested || n != tr && n.Type == html.ElementNode && n.Data == "tr"
-		for c := n.FirstChild; c != nil && !nested; c = c.NextSibling {
-			visit(c)
+		} else if n.Type == html.ElementNode && n.Data == "tr" {
+			return false
 		}
 	}
-	visit(tr)
-	return !nested && chars < 600
+	return chars < 600
 }
 
 func (r *pageReader) readHead(head *html.Node) {
@@ -408,11 +405,14 @@ var (
 )
 
 // key is what passages are compared by.
-func (p *passage) key() string {
+func (p *passage) key() string { return p.keyOf(p.plain(), p.topicKey()) }
+
+// keyOf is key for who has already worked out the other two.
+func (p *passage) keyOf(plain, topicKey string) string {
 	if p.Topic == "" {
-		return p.plain()
+		return plain
 	}
-	return p.topicKey() + " | " + p.plain()
+	return topicKey + " | " + plain
 }
 
 func (p *passage) plain() string {
@@ -420,6 +420,9 @@ func (p *passage) plain() string {
 }
 
 func (p *passage) topicKey() string {
+	if p.Topic == "" {
+		return ""
+	}
 	return oneLine(countRe.ReplaceAllString(clockRe.ReplaceAllString(strings.ToLower(p.Topic), " "), " "))
 }
 
@@ -478,14 +481,14 @@ func splitStatus(text string) (name, status string, cells bool) {
 // Closed" or "Tioga Road: closed", and for "Closed" with that as its topic. It's
 // empty if there's none. brief means that the whole passage is no more than a
 // status: anything longer is a text of its own.
-func (p *passage) about() (name string, brief bool) {
+func (p *passage) about(plain, topicKey string) (name string, brief bool) {
 	limit := maxStatusChars
-	name, status, cells := splitStatus(p.plain())
+	name, status, cells := splitStatus(plain)
 	if cells {
 		limit = 100 // the rest of a table's row, for example
 	}
 	if name == "" || !cells && p.headline() {
-		name, status = p.topicKey(), p.plain()
+		name, status = topicKey, plain
 	}
 	if calendarRe.MatchString(name) {
 		return "", false
@@ -503,29 +506,35 @@ const (
 
 // news is what's new on a page since it was last read.
 type news struct {
-	page   *page
-	url    string
-	fresh  []passage      // in the page's order
-	before map[int]string // index in fresh → what the page said there last time
-	status map[int]bool   // index in fresh → it's a new status of something
-	gone   []string
-	last   time.Time // when it was last read; zero = never
+	title string // of the page
+	url   string
+	fresh []change // in the page's order
+	gone  []string
+	last  time.Time // when it was last read; zero = never
+}
+
+// change is a passage that's new on a page.
+type change struct {
+	known
+	before string // what the page said there last time
+	status bool   // it's a new status of something
 }
 
 // known is a passage with what it's compared by, worked out once.
 type known struct {
 	passage
-	id, words string // its key, and that without the topic
-	name      string // what it's about
-	brief     bool
+	id, words, topic string // its key, and the two parts of that
+	name             string // what it's about
+	brief            bool
 }
 
 // telling returns the passages that can be news.
 func telling(list []passage) (out []known) {
 	for _, x := range list {
-		name, brief := x.about()
-		if brief || x.real() {
-			out = append(out, known{x, x.key(), x.plain(), name, brief})
+		plain, topic := x.plain(), x.topicKey()
+		name, brief := x.about(plain, topic)
+		if brief || letters(plain) >= minPassageLetters {
+			out = append(out, known{x, x.keyOf(plain, topic), plain, topic, name, brief})
 		}
 	}
 	return out
@@ -534,7 +543,7 @@ func telling(list []passage) (out []known) {
 // compare finds what's new on a page. old is nil if it's read for the first
 // time, which makes everything new.
 func compare(old []passage, readAt int64, p *page, pageURL string) *news {
-	n := &news{page: p, url: pageURL, before: map[int]string{}, status: map[int]bool{}}
+	n := &news{title: p.title, url: pageURL}
 	if readAt > 0 {
 		n.last = time.UnixMilli(readAt)
 	}
@@ -573,7 +582,7 @@ func compare(old []passage, readAt int64, p *page, pageURL string) *news {
 		// What it said there last time: best of all in a status that's gone. Of
 		// several texts under a heading, none can be told to replace another.
 		var w *known
-		if x.brief && (x.name != x.topicKey() || len(gone[x.name]) == 1 && came[x.name] == 1) {
+		if x.brief && (x.name != x.topic || len(gone[x.name]) == 1 && came[x.name] == 1) {
 			for _, g := range gone[x.name] {
 				if w == nil || commonPrefix(g.id, x.id) > commonPrefix(w.id, x.id) {
 					w = &g
@@ -590,16 +599,16 @@ func compare(old []passage, readAt int64, p *page, pageURL string) *news {
 			// Best what this replaced, or else what's still there.
 			w = &there[max(0, slices.IndexFunc(there, func(w known) bool { return !now[w.id] }))]
 		}
-		if w == nil && x.real() {
+		if w == nil && letters(x.words) >= minPassageLetters {
 			// Now it's under another heading. That may mean nothing, or that
 			// another road is closed for the same reason.
 			w = words[x.words]
 		}
+		c := change{known: x, status: changed}
 		if w != nil {
-			n.before[len(n.fresh)], told[w.id] = w.full(), true
+			c.before, told[w.id] = w.full(), true
 		}
-		n.status[len(n.fresh)] = changed
-		n.fresh = append(n.fresh, x.passage)
+		n.fresh = append(n.fresh, c)
 	}
 	for _, x := range was {
 		if x.Seen == readAt && !now[x.id] && !told[x.id] {
@@ -661,7 +670,7 @@ Reply with JSON only, in this form:
 // request describes the news to the model, in at most about budget characters.
 func (n *news) request(limit, budget int, now time.Time) string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "Page: %s\nAddress: %s\nNow: %s\n", oneLine(n.page.title), n.url, now.Format("Monday, January 2, 2006, 3:04 PM"))
+	fmt.Fprintf(&b, "Page: %s\nAddress: %s\nNow: %s\n", oneLine(n.title), n.url, now.Format("Monday, January 2, 2006, 3:04 PM"))
 	if n.last.IsZero() {
 		b.WriteString("This is the first time the page is read, so everything on it is new to you. Report only what's current: go by the dates on the page, " +
 			"and leave out what's more than a few days old.\n")
@@ -669,7 +678,6 @@ func (n *news) request(limit, budget int, now time.Time) string {
 		fmt.Fprintf(&b, "Last read: %s\n", n.last.In(now.Location()).Format("Monday, January 2, 2006, 3:04 PM"))
 	}
 	fmt.Fprintf(&b, "Report at most %d stories.\n\nNew passages:\n", limit)
-	budget = min(budget, maxFreshChars)
 	under, shown := "", map[string]bool{}
 	for i, x := range n.fresh {
 		if budget <= 0 {
@@ -685,8 +693,8 @@ func (n *news) request(limit, budget int, now time.Time) string {
 			arrow = "→"
 		}
 		fmt.Fprintf(&line, "[%d%s] %s\n", i+1, arrow, shorten(x.full(), 700))
-		if w := n.before[i]; w != "" {
-			fmt.Fprintf(&line, "    Before: %s\n", shorten(w, 300))
+		if x.before != "" {
+			fmt.Fprintf(&line, "    Before: %s\n", shorten(x.before, 300))
 		}
 		b.WriteString(line.String())
 		budget -= line.Len()
@@ -708,7 +716,7 @@ func (n *news) request(limit, budget int, now time.Time) string {
 // changes to a page aren't news.
 func (n *news) parseNews(answer string, limit int, now time.Time) ([]store.LiveItem, error) {
 	type reply struct {
-		Stories *[]struct {
+		Stories []struct {
 			Headline string `json:"headline"`
 			Passages group  `json:"passages"`
 			Link     num    `json:"link"`
@@ -721,7 +729,7 @@ func (n *news) parseNews(answer string, limit int, now time.Time) ([]store.LiveI
 	pageKey := itemKey(n.url)
 	used := make([]bool, len(n.fresh))
 	var items []store.LiveItem
-	for _, s := range *v.Stories {
+	for _, s := range v.Stories {
 		var texts, keys []string
 		title, under, topic, again := "", "", "", false
 		slices.Sort(s.Passages)
@@ -736,9 +744,8 @@ func (n *news) parseNews(answer string, limit int, now time.Time) ([]store.LiveI
 				topic = x.Topic
 				texts = append(texts, topic)
 			}
-			texts, keys = append(texts, x.Text), append(keys, x.key())
-			_, brief := x.about()
-			again = again || brief
+			texts, keys = append(texts, x.Text), append(keys, x.id)
+			again = again || x.brief
 		}
 		if len(texts) == 0 || len(items) == limit {
 			continue
@@ -754,12 +761,14 @@ func (n *news) parseNews(answer string, limit int, now time.Time) ([]store.LiveI
 			it.Title = shorten(title, maxTitleChars)
 		}
 		// The link beside a status leads to what's always there about the road.
-		linked := s.Link >= 1 && int(s.Link) <= len(n.fresh) && n.fresh[s.Link-1].Link != "" && itemKey(n.fresh[s.Link-1].Link) != pageKey && !n.status[int(s.Link)-1]
-		if linked {
-			i := int(s.Link) - 1
-			it.URL, it.Key = n.fresh[i].Link, itemKey(n.fresh[i].Link)
+		var link change
+		if s.Link >= 1 && int(s.Link) <= len(n.fresh) {
+			link = n.fresh[s.Link-1]
+		}
+		if link.Link != "" && itemKey(link.Link) != pageKey && !link.status {
+			it.URL, it.Key = link.Link, itemKey(link.Link)
 			// The link alone can't tell this from what was there before.
-			if n.before[i] != "" {
+			if link.before != "" {
 				it.Key += hash
 			}
 		} else {
@@ -771,7 +780,7 @@ func (n *news) parseNews(answer string, limit int, now time.Time) ([]store.LiveI
 		}
 		items = append(items, it)
 	}
-	if len(items) == 0 && len(*v.Stories) > 0 {
+	if len(items) == 0 && len(v.Stories) > 0 {
 		return nil, errors.New("the model didn't say where on the page it found its stories")
 	}
 	return items, nil
@@ -811,7 +820,7 @@ func (r *refresh) newFromPage(ctx context.Context, src *store.LiveSource) (int, 
 				p.passages = append(p.passages, x)
 			}
 		}
-	} else if lockedRe.Match(resp.Body) {
+	} else if locked(resp.Body) {
 		return 0, check, errLocked
 	} else {
 		p = readPage(resp)
@@ -839,10 +848,7 @@ func (r *refresh) askNews(ctx context.Context, src *store.LiveSource, n *news, n
 	if err != nil {
 		return nil, err
 	}
-	limit, budget := r.itemCap(), maxFreshChars
-	if c := r.model.ContextLength; c > 0 {
-		budget = min(budget, c/2*4) // ≈4 characters per token
-	}
+	limit, budget := r.sys.LiveItemCap, r.textBudget(maxFreshChars)
 	var items []store.LiveItem
 	err = r.ask(ctx, userID, pagePrompt, n.request(limit, budget, now), 300+80*limit, func(answer string) (err error) {
 		items, err = n.parseNews(answer, limit, now)

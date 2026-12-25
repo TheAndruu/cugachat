@@ -83,11 +83,26 @@ func DefaultSystemSettings() SystemSettings {
 	}
 }
 
+// setting returns a row of the settings table, or ErrNotFound.
+func (s *Store) setting(ctx context.Context, key string) (string, error) {
+	var value string
+	err := s.DB.QueryRowContext(ctx, `SELECT value FROM settings WHERE key = ?`, key).Scan(&value)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", ErrNotFound
+	}
+	return value, err
+}
+
+func (s *Store) putSetting(ctx context.Context, key, value string) error {
+	_, err := s.DB.ExecContext(ctx, `INSERT INTO settings(key, value) VALUES (?, ?)
+		ON CONFLICT(key) DO UPDATE SET value = excluded.value`, key, value)
+	return err
+}
+
 func (s *Store) GetSystemSettings(ctx context.Context) (SystemSettings, error) {
 	st := DefaultSystemSettings()
-	var raw string
-	err := s.DB.QueryRowContext(ctx, `SELECT value FROM settings WHERE key = 'system'`).Scan(&raw)
-	if errors.Is(err, sql.ErrNoRows) {
+	raw, err := s.setting(ctx, "system")
+	if errors.Is(err, ErrNotFound) {
 		return st, nil
 	}
 	if err != nil {
@@ -99,9 +114,7 @@ func (s *Store) GetSystemSettings(ctx context.Context) (SystemSettings, error) {
 
 func (s *Store) SetSystemSettings(ctx context.Context, st SystemSettings) error {
 	b, _ := json.Marshal(st)
-	_, err := s.DB.ExecContext(ctx, `INSERT INTO settings(key, value) VALUES ('system', ?)
-		ON CONFLICT(key) DO UPDATE SET value = excluded.value`, string(b))
-	return err
+	return s.putSetting(ctx, "system", string(b))
 }
 
 // --- speech server keys ---
@@ -125,11 +138,7 @@ const (
 )
 
 func (s *Store) GetSpeechKey(ctx context.Context, name SpeechKeyName) (*SpeechKey, error) {
-	var raw string
-	err := s.DB.QueryRowContext(ctx, `SELECT value FROM settings WHERE key = ?`, string(name)).Scan(&raw)
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil, ErrNotFound
-	}
+	raw, err := s.setting(ctx, string(name))
 	if err != nil {
 		return nil, err
 	}
@@ -155,9 +164,7 @@ func (s *Store) BindSpeechKey(ctx context.Context, name SpeechKeyName, k SpeechK
 
 func (s *Store) putSpeechKey(ctx context.Context, name SpeechKeyName, k SpeechKey) error {
 	b, _ := json.Marshal(k)
-	_, err := s.DB.ExecContext(ctx, `INSERT INTO settings(key, value) VALUES (?, ?)
-		ON CONFLICT(key) DO UPDATE SET value = excluded.value`, string(name), string(b))
-	return err
+	return s.putSetting(ctx, string(name), string(b))
 }
 
 func (s *Store) DeleteSpeechKey(ctx context.Context, name SpeechKeyName) error {

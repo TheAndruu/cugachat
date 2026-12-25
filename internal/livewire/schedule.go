@@ -15,11 +15,10 @@ type schedule struct {
 }
 
 func scheduleOf(sys store.SystemSettings) schedule {
-	c := schedule{time.Duration(sys.LiveIntervalMinutes) * time.Minute, sys.LiveQuietStart, sys.LiveQuietEnd}
 	if !slices.Contains(store.LiveIntervals, sys.LiveIntervalMinutes) {
-		c.interval = 2 * time.Hour
+		sys.LiveIntervalMinutes = store.DefaultSystemSettings().LiveIntervalMinutes // slots needs one that works
 	}
-	return c
+	return schedule{time.Duration(sys.LiveIntervalMinutes) * time.Minute, sys.LiveQuietStart, sys.LiveQuietEnd}
 }
 
 // quiet reports whether t is in the quiet hours.

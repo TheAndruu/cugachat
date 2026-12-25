@@ -14,22 +14,6 @@ import (
 	"cugachat/internal/store"
 )
 
-func (h *harness) addUser(admin *http.Client, name string) *http.Client {
-	h.t.Helper()
-	var created struct {
-		TemporaryPassword string `json:"temporary_password"`
-	}
-	h.do(admin, "POST", "/api/admin/users", map[string]string{"username": name}, &created)
-	c := h.client()
-	if code := h.do(c, "POST", "/api/login", map[string]string{"username": name, "password": created.TemporaryPassword}, nil); code != 200 {
-		h.t.Fatalf("log in %s: %d", name, code)
-	}
-	if code := h.do(c, "POST", "/api/me/password", map[string]string{"current_password": created.TemporaryPassword, "new_password": "long-enough-pw"}, nil); code >= 300 {
-		h.t.Fatalf("change %s's password: %d", name, code)
-	}
-	return c
-}
-
 func TestLiveWire(t *testing.T) {
 	h := newHarness(t)
 	admin, modelID := h.setupAdmin()
@@ -113,7 +97,7 @@ func TestLiveWire(t *testing.T) {
 	save(map[string]any{"live_quiet_end": 24}, 400)
 	save(map[string]any{"live_enabled": true, "live_model_id": modelID, "live_interval_minutes": 60}, 200)
 	var f feed
-	if call(ann, "GET", "/api/live", nil, &f, 200); !f.Status.Enabled || f.Status.Paused != "" || f.Status.NextRun <= time.Now().UnixMilli() || f.Entries == nil {
+	if call(ann, "GET", "/api/live", nil, &f, 200); f.Status.Paused != "" || f.Status.NextRun <= time.Now().UnixMilli() || f.Entries == nil {
 		t.Errorf("feed: %+v", f)
 	}
 
