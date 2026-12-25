@@ -3,7 +3,6 @@ package livewire
 import (
 	"bytes"
 	"context"
-	"errors"
 	"fmt"
 	"image"
 	"image/color"
@@ -49,7 +48,7 @@ func (s *Service) saveImage(ctx context.Context, rawURL string) (string, error) 
 	return name, os.WriteFile(filepath.Join(s.ImagesDir, name), data, 0o640)
 }
 
-var errImage = errors.New("the picture can't be used")
+var errImage = problem("the picture can't be used")
 
 // shrinking makes pictures wait for each other: a big one takes a few hundred
 // megabytes while it's unpacked.

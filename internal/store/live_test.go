@@ -113,9 +113,7 @@ func TestLiveSources(t *testing.T) {
 	// A source nobody has any more is deleted, also with its last account.
 	check(s.UnfollowLiveSource(ctx, bob, suggested.ID))
 	want(bob)
-	if _, err := s.DB.ExecContext(ctx, `DELETE FROM users WHERE id = ?`, ann); err != nil {
-		t.Fatal(err)
-	}
+	check(s.DeleteUser(ctx, ann))
 	check(s.PruneLive(ctx, filepath.Join(t.TempDir(), "none")))
 	var n int
 	if s.DB.QueryRowContext(ctx, `SELECT COUNT(*) FROM live_sources`).Scan(&n); n != 0 {

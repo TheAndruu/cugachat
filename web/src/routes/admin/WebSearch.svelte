@@ -3,6 +3,7 @@
   import { api } from '../../lib/api';
   import { app } from '../../lib/app.svelte';
   import type { SearchStats, SystemSettings } from '../../lib/types';
+  import { errorText } from '../../lib/util';
 
   let s = $state<SystemSettings | null>(null);
   let testing = $state(false);
@@ -41,7 +42,7 @@
     try {
       testResult = await api.post('/api/admin/search/test', { query: 'zero data retention', searxng_url: s.searxng_url });
     } catch (e) {
-      testError = e instanceof Error ? e.message : String(e);
+      testError = errorText(e);
     } finally {
       testing = false;
     }
@@ -55,7 +56,7 @@
       stats = await api.get<SearchStats>('/api/admin/search/stats?searxng_url=' + encodeURIComponent(s.searxng_url));
     } catch (e) {
       stats = null;
-      statsError = e instanceof Error ? e.message : String(e);
+      statsError = errorText(e);
     } finally {
       statsLoading = false;
     }

@@ -201,3 +201,8 @@ export async function saveText(text: string, name: string, type: string) {
   a.remove();
   setTimeout(() => URL.revokeObjectURL(url), 60_000);
 }
+
+/** What went wrong, for showing to people. */
+export function errorText(e: unknown): string {
+  return e instanceof Error ? e.message : String(e);
+}

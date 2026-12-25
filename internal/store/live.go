@@ -548,21 +548,8 @@ func (s *Store) ChangeLiveExcludes(ctx context.Context, userID int64, add, remov
 
 // LiveFollowers lists the active users who follow at least one source.
 func (s *Store) LiveFollowers(ctx context.Context) ([]int64, error) {
-	rows, err := s.DB.QueryContext(ctx, `SELECT id FROM users WHERE disabled = 0
+	return column[int64](ctx, s.DB, `SELECT id FROM users WHERE disabled = 0
 		AND EXISTS (SELECT 1 FROM live_subscriptions u WHERE u.user_id = users.id) ORDER BY id`)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var out []int64
-	for rows.Next() {
-		var id int64
-		if err := rows.Scan(&id); err != nil {
-			return nil, err
-		}
-		out = append(out, id)
-	}
-	return out, rows.Err()
 }
 
 // --- runs ---
@@ -671,7 +658,7 @@ func (s *Store) PruneLive(ctx context.Context, imagesDir string) error {
 		return err
 	}
 	used := map[string]bool{}
-	names, err := s.ids(ctx, `SELECT DISTINCT image FROM live_entries WHERE image != ''`)
+	names, err := column[string](ctx, s.DB, `SELECT DISTINCT image FROM live_entries WHERE image != ''`)
 	if err != nil {
 		return err
 	}

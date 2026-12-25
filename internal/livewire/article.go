@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"regexp"
 	"strings"
+	"sync"
 	"time"
 
 	"codeberg.org/readeck/go-readability/v2"
@@ -26,13 +27,13 @@ var (
 	// errLocked means the site won't let us read the article: it needs a
 	// subscription, or the site turns automated readers away. Sites rarely
 	// say which.
-	errLocked = errors.New("needs a subscription or blocks automated readers")
+	errLocked = problem("needs a subscription or blocks automated readers")
 	// errNoText means there is no article to read, e.g. a video page.
-	errNoText = errors.New("has no readable text")
+	errNoText = problem("has no readable text")
 	// errGone means the page doesn't exist.
-	errGone = errors.New("page not found")
+	errGone = problem("page not found")
 	// errOld means that it isn't news.
-	errOld = errors.New("is more than a week old")
+	errOld = problem("is more than a week old")
 )
 
 // permanent reports whether trying again later won't help.
@@ -91,6 +92,38 @@ func articleDates(doc *readability.Article) (published, modified time.Time) {
 	return published, modified
 }
 
+// articles reads each article once, however many feeds link to it.
+type articles struct {
+	fetcher *fetch.Fetcher
+	gate    *fetch.Gate
+
+	mu    sync.Mutex
+	byKey map[string]func() (*article, error)
+}
+
+func newArticles(f *fetch.Fetcher, g *fetch.Gate) *articles {
+	return &articles{fetcher: f, gate: g, byKey: map[string]func() (*article, error){}}
+}
+
+func (a *articles) read(ctx context.Context, url string) (*article, error) {
+	key := itemKey(url)
+	a.mu.Lock()
+	read := a.byKey[key]
+	if read == nil {
+		read = sync.OnceValues(func() (*article, error) {
+			leave, err := a.gate.Enter(ctx, url)
+			if err != nil {
+				return nil, err
+			}
+			defer leave()
+			return readArticle(ctx, a.fetcher, url)
+		})
+		a.byKey[key] = read
+	}
+	a.mu.Unlock()
+	return read()
+}
+
 // readArticle downloads an article and finds its text and main picture.
 func readArticle(ctx context.Context, f *fetch.Fetcher, rawURL string) (a *article, err error) {
 	defer noPanic(&err, errNoText)
@@ -99,8 +132,8 @@ func readArticle(ctx context.Context, f *fetch.Fetcher, rawURL string) (a *artic
 		return nil, statusErr(err)
 	}
 	a = &article{}
-	switch {
-	case resp.Type == "text/html" || resp.Type == "application/xhtml+xml":
+	switch resp.Type {
+	case "text/html", "application/xhtml+xml":
 		if locked(resp.Body) {
 			return nil, errLocked
 		}
@@ -120,11 +153,11 @@ func readArticle(ctx context.Context, f *fetch.Fetcher, rawURL string) (a *artic
 		if doc.Node != nil && doc.RenderText(&b) == nil {
 			a.Text = cleanSpace(b.String())
 		}
-	case resp.Type == "application/pdf":
+	case "application/pdf":
 		if a.Text, err = textextract.PDF(resp.Body); err != nil {
 			return nil, errNoText
 		}
-	case resp.Type == "text/plain" || resp.Type == "text/markdown":
+	case "text/plain", "text/markdown":
 		if a.Text, err = textextract.PlainText(resp.Body); err != nil {
 			return nil, errNoText
 		}

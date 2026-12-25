@@ -77,13 +77,6 @@ type errModelDown struct{ err error }
 func (e *errModelDown) Error() string { return "The model can't be used right now: " + e.err.Error() }
 func (e *errModelDown) Unwrap() error { return e.err }
 
-// errNoAnswer means that the model works, but not for this one question: the
-// provider refuses what's in it, for example, or the answers are of no use.
-type errNoAnswer struct{ err error }
-
-func (e *errNoAnswer) Error() string { return e.err.Error() }
-func (e *errNoAnswer) Unwrap() error { return e.err }
-
 // modelWaits is how long to wait before trying again when the provider has a
 // brief problem. The last one outlasts a limit on requests per minute.
 var modelWaits = []time.Duration{2 * time.Second, 10 * time.Second, time.Minute}
@@ -96,8 +89,8 @@ const testQuestion = `This is just a test. Reply with this JSON: {"ok": true}`
 // takes the answer and says if it's of use; if not, the model gets a second try.
 //
 // If that fails too, or there's no answer, a test question tells what's to
-// blame: the error is an *errNoAnswer if it's this question, and an
-// *errModelDown if it's the model.
+// blame. If it's the model, the refresh is stopped, so ctx has ended. Any other
+// error is only about this question.
 func (r *refresh) ask(ctx context.Context, userID int64, system, user string, answerTokens int, read func(answer string) error) error {
 	select {
 	case r.modelTurns <- struct{}{}:
@@ -105,8 +98,8 @@ func (r *refresh) ask(ctx context.Context, userID int64, system, user string, an
 	case <-ctx.Done():
 		return ctx.Err()
 	}
-	if down := r.down.Load(); down != nil {
-		return down
+	if ctx.Err() != nil {
+		return ctx.Err()
 	}
 	var res *provider.Result
 	var err error
@@ -135,13 +128,13 @@ func (r *refresh) ask(ctx context.Context, userID int64, system, user string, an
 		return ctx.Err()
 	}
 	if broken == nil {
-		return &errNoAnswer{err}
+		return err
 	}
 	var down *errModelDown
 	if !errors.As(broken, &down) {
 		down = &errModelDown{broken}
 	}
-	r.down.Store(down)
+	r.stop(down)
 	return down
 }
 
@@ -298,9 +291,8 @@ func (r *refresh) sort(ctx context.Context, userID int64, excludes []string, ite
 			s, rest, err = parseSorted(answer, batch, len(excludes) > 0)
 			return err
 		})
-		var none *errNoAnswer
 		switch {
-		case err != nil && !errors.As(err, &none):
+		case err != nil && ctx.Err() != nil:
 			return out, err
 		case err == nil && len(rest) < len(batch):
 			stuck = 0
@@ -469,8 +461,7 @@ func (r *refresh) write(ctx context.Context, userID int64, story []*candidate) (
 			w, err = parseWriteup(answer)
 			return err
 		})
-		var none *errNoAnswer
-		if !errors.As(err, &none) {
+		if err == nil || ctx.Err() != nil {
 			break
 		}
 	}

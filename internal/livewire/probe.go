@@ -91,7 +91,8 @@ func (s *Service) Probe(ctx context.Context, raw string) ([]Preview, error) {
 		return nil, &RefusedError{"Enter the address of a website or feed, such as example.com."}
 	}
 
-	p := &probe{Service: s, gate: fetch.NewGate(maxFetches, maxProbesPerSite), tried: map[string]bool{raw: true}, articles: map[string]func() error{}}
+	p := &probe{Service: s, gate: fetch.NewGate(maxFetches, maxProbesPerSite), tried: map[string]bool{raw: true}}
+	p.articles = newArticles(s.Fetcher, p.gate)
 	resp, err := s.Fetcher.Get(ctx, raw, feedHeader, maxPageBytes)
 	if errors.Is(err, fetch.ErrBlocked) {
 		return nil, &RefusedError{"Addresses on your own network can't be used."}
@@ -169,9 +170,8 @@ type probe struct {
 	*Service
 	gate  *fetch.Gate
 	tried map[string]bool // addresses, so none is read twice
-
-	articlesMu sync.Mutex
-	articles   map[string]func() error // by address: reads it once
+	// Many sites have the same feed at several addresses.
+	articles *articles
 }
 
 // checkFeeds returns those of the addresses that are usable feeds, in order,
@@ -293,7 +293,7 @@ func (p *probe) tryArticles(ctx context.Context, sample []FeedItem) []error {
 	var wg sync.WaitGroup
 	for i, it := range sample {
 		wg.Go(func() {
-			err := p.tryArticle(ctx, it.URL)
+			_, err := p.articles.read(ctx, it.URL)
 			if errors.Is(err, errNoText) && len(it.Text) >= minArticleChars {
 				err = nil // the feed itself has enough
 			}
@@ -302,27 +302,6 @@ func (p *probe) tryArticles(ctx context.Context, sample []FeedItem) []error {
 	}
 	wg.Wait()
 	return errs
-}
-
-// tryArticle opens an article, but only once: many sites have the same feed at
-// several addresses.
-func (p *probe) tryArticle(ctx context.Context, url string) error {
-	p.articlesMu.Lock()
-	try := p.articles[url]
-	if try == nil {
-		try = sync.OnceValue(func() error {
-			leave, err := p.gate.Enter(ctx, url)
-			if err != nil {
-				return err
-			}
-			defer leave()
-			_, err = readArticle(ctx, p.Fetcher, url)
-			return err
-		})
-		p.articles[url] = try
-	}
-	p.articlesMu.Unlock()
-	return try()
 }
 
 // tally counts how many articles could be read, were locked, and might work
@@ -361,7 +340,7 @@ func (p *probe) checkPage(ctx context.Context, resp *fetch.Response) (*Preview, 
 
 	headlines, texts := pg.headlines(out.URL)
 	if len(headlines) >= minHeadlines {
-		sample := spread(headlines, 4)
+		sample := spread(headlines)
 		errs := p.tryArticles(ctx, sample)
 		readable, locked, _ := tally(errs)
 		if readable == 0 && locked > 0 {
@@ -407,9 +386,10 @@ func nameInTitle(title, site string) string {
 	return title
 }
 
-// spread picks n items from all over a list. The first links on a page are
+// spread picks a few items from all over a list. The first links on a page are
 // often promotions.
-func spread(items []FeedItem, n int) []FeedItem {
+func spread(items []FeedItem) []FeedItem {
+	const n = 4
 	items = items[:min(len(items), 20)]
 	var out []FeedItem
 	for i := range min(n, len(items)) {

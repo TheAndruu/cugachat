@@ -2,7 +2,7 @@
   import Icon from './Icon.svelte';
   import { api } from '../lib/api';
   import type { LivePreview } from '../lib/types';
-  import { timeAgo } from '../lib/util';
+  import { errorText, timeAgo } from '../lib/util';
 
   // Checks an address and shows what's there before anything is added.
   let { added, onAdd }: { added: (url: string) => boolean; onAdd: (url: string) => Promise<void> } = $props();
@@ -23,7 +23,7 @@
     try {
       feeds = (await api.post<{ feeds: LivePreview[] }>('/api/live/preview', { url: address })).feeds;
     } catch (e) {
-      error = e instanceof Error ? e.message : String(e);
+      error = errorText(e);
     } finally {
       checking = false;
     }
@@ -40,7 +40,7 @@
         address = '';
       }
     } catch (e) {
-      error = e instanceof Error ? e.message : String(e);
+      error = errorText(e);
     } finally {
       adding = '';
     }

@@ -146,22 +146,23 @@ func removeUpload(uploadsDir, rel string) {
 
 // TrashedIDs lists a user's trashed conversation ids (for "empty trash").
 func (s *Store) TrashedIDs(ctx context.Context, userID int64) ([]string, error) {
-	return s.ids(ctx, `SELECT id FROM conversations WHERE user_id = ? AND deleted_at IS NOT NULL`, userID)
+	return column[string](ctx, s.DB, `SELECT id FROM conversations WHERE user_id = ? AND deleted_at IS NOT NULL`, userID)
 }
 
-func (s *Store) ids(ctx context.Context, q string, args ...any) ([]string, error) {
-	rows, err := s.DB.QueryContext(ctx, q, args...)
+// column returns the values of a query with a single column.
+func column[T any](ctx context.Context, db *sql.DB, q string, args ...any) ([]T, error) {
+	rows, err := db.QueryContext(ctx, q, args...)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var out []string
+	var out []T
 	for rows.Next() {
-		var id string
-		if err := rows.Scan(&id); err != nil {
+		var v T
+		if err := rows.Scan(&v); err != nil {
 			return nil, err
 		}
-		out = append(out, id)
+		out = append(out, v)
 	}
 	return out, rows.Err()
 }
@@ -170,7 +171,7 @@ func (s *Store) ids(ctx context.Context, q string, args ...any) ([]string, error
 // draft uploads that were never sent within a day.
 func (s *Store) Purge(ctx context.Context, uploadsDir string) (conversations, drafts int, err error) {
 	cutoff := time.Now().Add(-TrashRetention).UnixMilli()
-	ids, err := s.ids(ctx, `SELECT id FROM conversations WHERE deleted_at IS NOT NULL AND deleted_at < ?`, cutoff)
+	ids, err := column[string](ctx, s.DB, `SELECT id FROM conversations WHERE deleted_at IS NOT NULL AND deleted_at < ?`, cutoff)
 	if err != nil {
 		return 0, 0, err
 	}

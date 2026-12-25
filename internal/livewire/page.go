@@ -388,8 +388,9 @@ func letters(s string) int {
 }
 
 const (
-	month = `(jan(uary)?|feb(ruary)?|mar(ch)?|apr(il)?|may|june?|july?|aug(ust)?|sept?(ember)?|oct(ober)?|nov(ember)?|dec(ember)?)\.?`
-	date  = `((mon|tues?|wed(nes)?|thu(rs?)?|fri|sat(ur)?|sun)(day)?\.?,? )?(` + month + ` \d{1,2}(st|nd|rd|th)?(,? \d{4})?|\d{1,2}(st|nd|rd|th)? ` + month + `(,? \d{4})?` +
+	weekday = `(mon|tues?|wed(nes)?|thu(rs?)?|fri|sat(ur)?|sun)(day)?`
+	month   = `(jan(uary)?|feb(ruary)?|mar(ch)?|apr(il)?|may|june?|july?|aug(ust)?|sept?(ember)?|oct(ober)?|nov(ember)?|dec(ember)?)\.?`
+	date    = `(` + weekday + `\.?,? )?(` + month + ` \d{1,2}(st|nd|rd|th)?(,? \d{4})?|\d{1,2}(st|nd|rd|th)? ` + month + `(,? \d{4})?` +
 		`|\d{4}-\d{1,2}-\d{1,2}|\d{1,2}[/.]\d{1,2}[/.]\d{2,4}|\d{1,2}/\d{1,2})`
 )
 
@@ -464,7 +465,7 @@ func (p *passage) real() bool { return letters(p.plain()) >= minPassageLetters }
 var (
 	statusRe = regexp.MustCompile(`^(.*?\pL.*?)( \||:| [-–—]) `)
 	// These come before something that changes all the time.
-	calendarRe = regexp.MustCompile(`^(date|time|today|tonight|now|copyright|\d+ ?(m|min|h|hr|d|w)s?|(mon|tues?|wed(nes)?|thu(rs?)?|fri|sat(ur)?|sun)(day)?)$`)
+	calendarRe = regexp.MustCompile(`^(date|time|today|tonight|now|copyright|\d+ ?(m|min|h|hr|d|w)s?|` + weekday + `)$`)
 )
 
 // splitStatus takes a text such as "Tioga Road | Closed" or "US 50: open"
@@ -789,9 +790,9 @@ func (n *news) parseNews(answer string, limit int, now time.Time) ([]store.LiveI
 var (
 	// errPageEmpty is usually a test for human visitors, or a page that only
 	// works in a browser.
-	errPageEmpty = errors.New("the page had hardly any text")
+	errPageEmpty = problem("the page had hardly any text")
 	// errPageNews means that the model's answers were of no use.
-	errPageNews = errors.New("the model couldn't tell what's new on the page")
+	errPageNews = problem("the model couldn't tell what's new on the page")
 )
 
 // newFromPage reads a source that has no feed. Without changes on the page, no
@@ -807,7 +808,7 @@ func (r *refresh) newFromPage(ctx context.Context, src *store.LiveSource) (int, 
 	if json.Unmarshal([]byte(saved), &old) != nil || time.Since(time.UnixMilli(readAt)) > store.LiveRetention {
 		old, readAt = nil, 0 // start over
 	}
-	resp, check, err := r.getSource(ctx, src, readAt > 0, maxPageBytes)
+	resp, check, err := r.getSource(ctx, src, readAt > 0)
 	if err != nil {
 		return 0, check, err
 	}
@@ -854,8 +855,7 @@ func (r *refresh) askNews(ctx context.Context, src *store.LiveSource, n *news, n
 		items, err = n.parseNews(answer, limit, now)
 		return err
 	})
-	var none *errNoAnswer
-	if errors.As(err, &none) {
+	if err != nil && ctx.Err() == nil {
 		r.Log.Warn("live wire: reading a page failed", "source", src.ID, "model", r.model.Name, "err", err)
 		return nil, errPageNews
 	}

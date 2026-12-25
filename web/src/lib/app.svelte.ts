@@ -2,6 +2,7 @@ import { api, ApiError, setAuthHandlers } from './api';
 import { SvelteSet } from 'svelte/reactivity';
 import { router } from './router.svelte';
 import type { Config, Conversation, Folder, User, UserModel } from './types';
+import { errorText } from './util';
 
 export interface Toast {
   id: number;
@@ -199,7 +200,7 @@ class AppState {
   }
 
   error(e: unknown) {
-    this.toast(e instanceof Error ? e.message : String(e), 'error');
+    this.toast(errorText(e), 'error');
   }
 }
 

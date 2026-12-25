@@ -16,11 +16,9 @@ import (
 	"io"
 	"log/slog"
 	"maps"
-	"math"
 	"net"
 	"net/http"
 	"slices"
-	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -53,14 +51,15 @@ type Service struct {
 	ImagesDir string
 	Log       *slog.Logger
 
-	mu      sync.Mutex
-	running bool
-	probed  map[string]probed
+	running atomic.Bool
+	base    context.Context // set by Start, before anyone can call RunNow; cancelled at shutdown
+	wg      sync.WaitGroup
+
+	mu     sync.Mutex
+	probed map[string]probed
 	// trouble counts the refreshes in which the model couldn't deal with an
 	// item, by its key and user ID.
 	trouble map[string]map[int64]int
-	base    context.Context // cancelled at shutdown
-	wg      sync.WaitGroup
 }
 
 // Status is the state of Live Wire as a whole.
@@ -76,9 +75,7 @@ func (s *Service) Status(ctx context.Context) (Status, error) {
 	if err != nil {
 		return Status{}, err
 	}
-	s.mu.Lock()
-	st := Status{Running: s.running}
-	s.mu.Unlock()
+	st := Status{Running: s.running.Load()}
 	if !sys.LiveEnabled {
 		return st, nil
 	}
@@ -114,9 +111,7 @@ const restarted = "The server restarted during this refresh."
 
 // Start runs the schedule until ctx ends.
 func (s *Service) Start(ctx context.Context) {
-	s.mu.Lock()
 	s.base = ctx
-	s.mu.Unlock()
 	if err := s.Store.EndInterruptedLiveRuns(ctx, restarted); err != nil {
 		s.Log.Error("live wire: close interrupted runs", "err", err)
 	}
@@ -207,12 +202,7 @@ func (s *Service) RunNow(ctx context.Context) error {
 	if !s.begin() {
 		return ErrRunning
 	}
-	s.mu.Lock()
-	base := s.base
-	s.mu.Unlock()
-	if base == nil {
-		base = context.Background()
-	}
+	base := cmp.Or(s.base, context.Background())
 	s.wg.Go(func() {
 		defer s.end()
 		s.refresh(base, true)
@@ -220,21 +210,9 @@ func (s *Service) RunNow(ctx context.Context) error {
 	return nil
 }
 
-func (s *Service) begin() bool {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.running {
-		return false
-	}
-	s.running = true
-	return true
-}
-
-func (s *Service) end() {
-	s.mu.Lock()
-	s.running = false
-	s.mu.Unlock()
-}
+// begin reports whether a refresh can start; if so, end must follow.
+func (s *Service) begin() bool { return s.running.CompareAndSwap(false, true) }
+func (s *Service) end()        { s.running.Store(false) }
 
 // refresh is one refresh in progress.
 type refresh struct {
@@ -244,13 +222,13 @@ type refresh struct {
 	run        *store.LiveRun
 	gate       *fetch.Gate
 	modelTurns chan struct{}
-	down       atomic.Pointer[errModelDown] // set once the model can't be used
-	failed     int                          // stories that didn't make it because of the model
-	failure    error                        // the last reason why
+	stop       context.CancelCauseFunc // ends the refresh, once the model can't be used
+	failed     int                     // stories that didn't make it because of the model
+	failure    error                   // the last reason why
 
 	mu        sync.Mutex
 	feedTexts map[int64]map[string]string // source → item key → text from the feed
-	written   map[string]*written         // by the IDs of the items in the story
+	written   map[string]*written         // by the keys of the items in the story
 }
 
 type written struct {
@@ -262,14 +240,19 @@ type written struct {
 func (s *Service) refresh(ctx context.Context, manual bool) {
 	ctx, cancel := context.WithTimeout(ctx, maxRefresh)
 	defer cancel()
+	ctx, stop := context.WithCancelCause(ctx)
+	defer stop(nil)
 	run, err := s.Store.StartLiveRun(ctx, manual)
 	if err != nil {
 		s.Log.Error("live wire: start", "err", err)
 		return
 	}
-	r := &refresh{Service: s, run: run, gate: fetch.NewGate(maxFetches, maxFetchesPerSite),
+	r := &refresh{Service: s, run: run, stop: stop, gate: fetch.NewGate(maxFetches, maxFetchesPerSite),
 		feedTexts: map[int64]map[string]string{}, written: map[string]*written{}}
 	err = r.do(ctx)
+	if ctx.Err() != nil {
+		err = context.Cause(ctx)
+	}
 	var down *errModelDown
 	switch {
 	case errors.As(err, &down):
@@ -285,8 +268,8 @@ func (s *Service) refresh(ctx context.Context, manual bool) {
 		s.Log.Error("live wire: refresh", "err", err)
 	}
 	run.FinishedAt = store.Now()
-	sctx, stop := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
-	defer stop()
+	sctx, cancelSave := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+	defer cancelSave()
 	if err := s.Store.SaveLiveRun(sctx, run); err != nil {
 		s.Log.Error("live wire: save run", "err", err)
 	}
@@ -343,9 +326,8 @@ func (r *refresh) do(ctx context.Context) error {
 		}
 		n, err := r.makeFeed(ctx, u, items)
 		r.run.Entries += n
-		var down *errModelDown
-		if errors.As(err, &down) || ctx.Err() != nil {
-			return err
+		if ctx.Err() != nil {
+			return ctx.Err()
 		}
 		if err != nil {
 			r.Log.Error("live wire: feed", "user", u, "err", err)
@@ -369,7 +351,6 @@ func (r *refresh) readSources(ctx context.Context) error {
 		return err
 	}
 	var wg sync.WaitGroup
-	var down *errModelDown
 	for _, src := range sources {
 		if !r.run.Manual && src.RetryAt > store.Now() {
 			continue
@@ -380,15 +361,12 @@ func (r *refresh) readSources(ctx context.Context) error {
 			r.mu.Lock()
 			defer r.mu.Unlock()
 			r.run.Items += n
-			if err != nil && !errors.As(err, &down) {
+			if err != nil && ctx.Err() == nil {
 				r.run.Failed++
 			}
 		})
 	}
 	wg.Wait()
-	if down != nil {
-		return down
-	}
 	return ctx.Err()
 }
 
@@ -398,9 +376,8 @@ func (r *refresh) readSource(ctx context.Context, src *store.LiveSource) (int, e
 		read = r.newFromPage
 	}
 	n, check, err := read(ctx, src)
-	var down *errModelDown
-	if ctx.Err() != nil || errors.As(err, &down) {
-		return n, cmp.Or(ctx.Err(), err) // cut short; not the source's fault
+	if ctx.Err() != nil {
+		return n, ctx.Err() // cut short; not the source's fault
 	}
 	if errors.Is(err, store.ErrNotFound) {
 		return 0, nil // the last person who followed it just removed it
@@ -411,7 +388,7 @@ func (r *refresh) readSource(ctx context.Context, src *store.LiveSource) (int, e
 		// each time, up to a day. The slack is for refreshes that start or
 		// get to a source a little earlier than the last time.
 		if check.Failures > 1 {
-			wait := time.Duration(math.Min(24*60, float64(r.sys.LiveIntervalMinutes)*math.Pow(2, float64(min(check.Failures-1, 10))))) * time.Minute
+			wait := min(24*time.Hour, time.Duration(r.sys.LiveIntervalMinutes)*time.Minute<<min(check.Failures-1, 10))
 			check.RetryAt = time.Now().Add(wait - 10*time.Minute).UnixMilli()
 		}
 		r.Log.Warn("live wire: source failed", "source", src.ID, "failures", check.Failures, "err", withoutAddress(err))
@@ -421,6 +398,11 @@ func (r *refresh) readSource(ctx context.Context, src *store.LiveSource) (int, e
 	}
 	return n, err
 }
+
+// problem is an error with a fixed text, so it never says what someone follows.
+type problem string
+
+func (p problem) Error() string { return string(p) }
 
 // withoutAddress describes an error for the log, which admins can read, without
 // giving away what someone follows. Go's network errors name the address.
@@ -443,8 +425,11 @@ func withoutAddress(err error) string {
 	if errors.As(err, &no) {
 		return no.Error() // such as "connection refused"
 	}
-	for _, known := range []error{errLocked, errNoText, errGone, errOld, errNotFeed, errWebPage, errPageEmpty, errPageNews, errImage, fetch.ErrBlocked,
-		fetch.ErrTooLarge, io.EOF, io.ErrUnexpectedEOF} {
+	var own problem
+	if errors.As(err, &own) {
+		return own.Error()
+	}
+	for _, known := range []error{fetch.ErrBlocked, fetch.ErrTooLarge, io.EOF, io.ErrUnexpectedEOF} {
 		if errors.Is(err, known) {
 			return known.Error()
 		}
@@ -479,7 +464,7 @@ func sourceProblem(src *store.LiveSource, err error) string {
 
 // getSource downloads a source, or just finds out that it hasn't changed if
 // ifChanged is set.
-func (r *refresh) getSource(ctx context.Context, src *store.LiveSource, ifChanged bool, maxBytes int) (*fetch.Response, store.LiveCheck, error) {
+func (r *refresh) getSource(ctx context.Context, src *store.LiveSource, ifChanged bool) (*fetch.Response, store.LiveCheck, error) {
 	var check store.LiveCheck
 	leave, err := r.gate.Enter(ctx, src.URL)
 	if err != nil {
@@ -498,7 +483,7 @@ func (r *refresh) getSource(ctx context.Context, src *store.LiveSource, ifChange
 			header.Set("If-Modified-Since", src.LastModified)
 		}
 	}
-	resp, err := r.Fetcher.Get(ctx, src.URL, header, maxBytes)
+	resp, err := r.Fetcher.Get(ctx, src.URL, header, maxPageBytes)
 	if err != nil {
 		return nil, check, err
 	}
@@ -515,7 +500,7 @@ func (r *refresh) newFromFeed(ctx context.Context, src *store.LiveSource) (int, 
 		return 0, store.LiveCheck{}, err
 	}
 	// Ask for everything if there's nothing stored to add changes to.
-	resp, check, err := r.getSource(ctx, src, len(stored) > 0, maxPageBytes)
+	resp, check, err := r.getSource(ctx, src, len(stored) > 0)
 	if err != nil || resp.Status == http.StatusNotModified {
 		return 0, check, err
 	}
@@ -599,6 +584,7 @@ func (r *refresh) readArticles(ctx context.Context, perUser map[int64][]*store.L
 	var mu sync.Mutex
 	var wg sync.WaitGroup
 	started := map[int64]bool{}
+	articles := newArticles(r.Fetcher, r.gate)
 	for _, items := range perUser {
 		for _, it := range items {
 			if started[it.ID] {
@@ -606,7 +592,7 @@ func (r *refresh) readArticles(ctx context.Context, perUser map[int64][]*store.L
 			}
 			started[it.ID] = true
 			wg.Go(func() {
-				if c := r.readItem(ctx, it); c != nil {
+				if c := r.readItem(ctx, articles, it); c != nil {
 					mu.Lock()
 					ready[it.ID] = c
 					mu.Unlock()
@@ -620,16 +606,11 @@ func (r *refresh) readArticles(ctx context.Context, perUser map[int64][]*store.L
 
 // readItem reads one item's article, or returns nil if there's nothing to
 // use, now or ever.
-func (r *refresh) readItem(ctx context.Context, it *store.LiveItem) *candidate {
+func (r *refresh) readItem(ctx context.Context, articles *articles, it *store.LiveItem) *candidate {
 	if it.Body != "" {
 		return &candidate{LiveItem: it, text: it.Body}
 	}
-	leave, err := r.gate.Enter(ctx, it.URL)
-	if err != nil {
-		return nil
-	}
-	art, err := readArticle(ctx, r.Fetcher, it.URL)
-	leave()
+	art, err := articles.read(ctx, it.URL)
 	if ctx.Err() != nil {
 		return nil
 	}
@@ -695,44 +676,34 @@ func (r *refresh) makeFeed(ctx context.Context, userID int64, items []*candidate
 
 	entries := make([]*store.LiveEntry, len(s.stories))
 	errs := make([]error, len(s.stories))
-	wctx, stop := context.WithCancel(ctx)
-	defer stop()
 	var wg sync.WaitGroup
 	if err == nil {
 		for i, story := range s.stories {
 			wg.Go(func() {
-				entries[i], errs[i] = r.entry(wctx, userID, story)
-				var down *errModelDown
-				if errors.As(errs[i], &down) {
-					stop() // the others would fail too
-				}
+				entries[i], errs[i] = r.entry(ctx, userID, story)
 			})
 		}
 		wg.Wait()
 	}
 	var done []*store.LiveEntry
 	for i, e := range entries {
-		var down *errModelDown
-		var none *errNoAnswer
 		switch {
 		case e != nil:
 			done = append(done, e)
 			for _, c := range s.stories[i] {
 				seen = append(seen, c.Key)
 			}
-		case errors.As(errs[i], &down):
-			err = down
-		case errors.As(errs[i], &none):
-			r.Log.Warn("live wire: writing failed", "model", r.model.Name, "err", none)
+		case errs[i] != nil && ctx.Err() == nil:
+			r.Log.Warn("live wire: writing failed", "model", r.model.Name, "err", errs[i])
 			failed = append(failed, s.stories[i]...)
-			r.failed, r.failure = r.failed+1, none
+			r.failed, r.failure = r.failed+1, errs[i]
 		}
 	}
 	// The items that failed stay new, so the next refresh tries again, but not
 	// forever.
 	seen = append(seen, r.giveUp(userID, failed)...)
 	// The last one saved is on top.
-	slices.SortStableFunc(done, func(a, b *store.LiveEntry) int { return int(a.PublishedAt - b.PublishedAt) })
+	slices.SortStableFunc(done, func(a, b *store.LiveEntry) int { return cmp.Compare(a.PublishedAt, b.PublishedAt) })
 	// Keep finished work even if the server is shutting down.
 	sctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 	defer cancel()
@@ -792,25 +763,21 @@ func (s *Service) forgetTrouble(waiting map[int64][]*store.LiveItem) {
 }
 
 // entry writes a story, or reuses what was written for someone else who got
-// exactly the same items.
+// exactly the same articles, even from other feeds.
 func (r *refresh) entry(ctx context.Context, userID int64, story []*candidate) (*store.LiveEntry, error) {
-	slices.SortStableFunc(story, func(a, b *candidate) int { return int(b.PublishedAt - a.PublishedAt) })
-	ids := make([]string, len(story))
+	slices.SortStableFunc(story, func(a, b *candidate) int { return cmp.Compare(b.PublishedAt, a.PublishedAt) })
+	keys := make([]string, len(story))
 	for i, c := range story {
-		ids[i] = strconv.FormatInt(c.ID, 10)
+		keys[i] = c.Key
 	}
-	slices.Sort(ids)
-	key := strings.Join(ids, ",")
+	slices.Sort(keys)
+	key := strings.Join(keys, "\n")
 	r.mu.Lock()
 	w := r.written[key]
 	r.mu.Unlock()
 	if w == nil {
 		w = &written{}
 		w.writeup, w.err = r.write(ctx, userID, story)
-		var none *errNoAnswer
-		if w.err != nil && !errors.As(w.err, &none) {
-			return nil, w.err
-		}
 		if w.err == nil {
 			w.image = r.picture(ctx, story)
 		}

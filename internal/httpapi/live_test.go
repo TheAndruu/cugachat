@@ -3,7 +3,6 @@ package httpapi
 import (
 	"context"
 	"fmt"
-	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -78,21 +77,9 @@ func TestLiveWire(t *testing.T) {
 	}
 
 	// Turning it on takes a usable model and sensible numbers.
-	var sys map[string]any
-	call(admin, "GET", "/api/admin/settings", nil, &sys, 200)
 	save := func(change map[string]any, want int) {
 		t.Helper()
-		m := map[string]any{}
-		for k, v := range sys {
-			m[k] = v
-		}
-		for k, v := range change {
-			m[k] = v
-		}
-		call(admin, "PUT", "/api/admin/settings", m, nil, want)
-		if want == 200 {
-			sys = m
-		}
+		call(admin, "PUT", "/api/admin/settings", change, nil, want)
 	}
 	save(map[string]any{"live_enabled": true}, 400)
 	save(map[string]any{"live_enabled": true, "live_model_id": 9999}, 400)
@@ -206,13 +193,8 @@ func TestLiveWire(t *testing.T) {
 	wait, stop := context.WithTimeout(t.Context(), 10*time.Second)
 	defer stop()
 	h.live.Wait(wait)
-	resp, err := admin.Get(h.srv.URL + "/api/admin/live")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer resp.Body.Close()
-	raw, _ := io.ReadAll(resp.Body)
-	if !strings.Contains(string(raw), `"sources":2`) || strings.Contains(string(raw), private.URL) {
+	_, _, raw := h.raw(admin, "GET", "/api/admin/live", nil)
+	if !strings.Contains(raw, `"sources":2`) || strings.Contains(raw, private.URL) {
 		t.Errorf("after a run, the admin sees %s", raw)
 	}
 }

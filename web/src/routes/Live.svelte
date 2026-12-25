@@ -8,7 +8,7 @@
   import { app } from '../lib/app.svelte';
   import { router } from '../lib/router.svelte';
   import type { LiveEntry, LiveFeed } from '../lib/types';
-  import { soon } from '../lib/util';
+  import { errorText, soon } from '../lib/util';
 
   let feed = $state<LiveFeed | null>(null);
   let failed = $state('');
@@ -24,7 +24,7 @@
       app.liveUnread = 0;
       if (feed.entries.length) await api.post('/api/live/opened');
     } catch (e) {
-      if (!feed) failed = e instanceof Error ? e.message : String(e);
+      if (!feed) failed = errorText(e);
       else if (!quiet) app.error(e);
     }
   }

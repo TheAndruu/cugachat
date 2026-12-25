@@ -5,7 +5,6 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/xml"
-	"errors"
 	"io"
 	"net/url"
 	"path"
@@ -36,10 +35,10 @@ type FeedItem struct {
 }
 
 var (
-	errNotFeed = errors.New("not an RSS or Atom feed")
+	errNotFeed = problem("not an RSS or Atom feed")
 	// errWebPage is what a site's test for human visitors looks like, as well
 	// as a feed that was replaced by a page.
-	errWebPage = errors.New("got a web page instead of a feed")
+	errWebPage = problem("got a web page instead of a feed")
 )
 
 // element is a feed's XML as a tree. Feeds mix several vocabularies and often
@@ -451,7 +450,7 @@ var dateLayouts = func() (out []string) {
 // parseDate returns the zero time for what it can't read. That includes dates
 // like 12/11/2026, which could be either of two days.
 func parseDate(s string) time.Time {
-	s = strings.Join(strings.Fields(s), " ")
+	s = oneLine(s)
 	if s == "" {
 		return time.Time{}
 	}

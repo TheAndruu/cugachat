@@ -438,6 +438,20 @@ func TestSameStoryIsWrittenOnce(t *testing.T) {
 	}
 }
 
+// Different feeds of a site link to the same articles.
+func TestSameArticleInTwoFeeds(t *testing.T) {
+	r := newRig(t)
+	r.site.set("main", "One")
+	r.site.set("politics", "One")
+	ann, bob := r.user("ann", "main"), r.user("bob", "politics")
+	r.run(false)
+	r.wantFeed(ann, "One/1")
+	r.wantFeed(bob, "One/1")
+	if n := r.site.hits["/One"]; n != 1 || r.model.writes != 1 {
+		t.Errorf("read %d times, written %d times", n, r.model.writes)
+	}
+}
+
 func TestItemCap(t *testing.T) {
 	r := newRig(t)
 	r.settings(func(s *store.SystemSettings) { s.LiveItemCap = 2 })
