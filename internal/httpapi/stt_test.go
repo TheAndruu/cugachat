@@ -177,13 +177,7 @@ func TestSpeechToText(t *testing.T) {
 	}
 
 	// Admin endpoints are admin-only.
-	var created struct {
-		TemporaryPassword string `json:"temporary_password"`
-	}
-	h.do(admin, "POST", "/api/admin/users", map[string]string{"username": "kid", "display_name": "Kid"}, &created)
-	kid := h.client()
-	h.do(kid, "POST", "/api/login", map[string]string{"username": "kid", "password": created.TemporaryPassword}, nil)
-	h.do(kid, "POST", "/api/me/password", map[string]string{"current_password": created.TemporaryPassword, "new_password": "kids-new-password"}, nil)
+	kid := h.addUser(admin, "kid")
 	if code := h.do(kid, "POST", "/api/admin/stt/test", map[string]string{"base_url": base}, nil); code != 403 {
 		t.Fatalf("kid test: %d", code)
 	}

@@ -8,7 +8,7 @@
   import { speaker } from '../lib/speaker.svelte';
   import { speakable } from '../lib/speech';
   import { splitThink } from '../lib/tree';
-  import { copyText, formatBytes } from '../lib/util';
+  import { copyText, formatBytes, siteName } from '../lib/util';
 
   let {
     message,
@@ -88,13 +88,6 @@
     clearTimeout(armTimer);
     if (reading) speaker.stop();
   });
-  function host(u: string) {
-    try {
-      return new URL(u).hostname.replace(/^www\./, '');
-    } catch {
-      return u;
-    }
-  }
 </script>
 
 {#snippet switcher()}
@@ -176,7 +169,7 @@
             <summary class="flex cursor-pointer list-none items-center gap-2 px-3 py-2 text-muted">
               <Icon name={step.tool === 'web_search' ? 'search' : 'link'} size={15} />
               <span class="min-w-0 flex-1 truncate">
-                {#if step.tool === 'web_search'}Searched “{step.input}”{:else}Read {host(step.input)}{/if}
+                {#if step.tool === 'web_search'}Searched “{step.input}”{:else}Read {siteName(step.input) || step.input}{/if}
               </span>
               {#if step.error}
                 <span class="text-danger">failed</span>
@@ -190,7 +183,7 @@
               {/if}
               {#each step.sources ?? [] as s}
                 <a href={s.url} target="_blank" rel="noopener noreferrer" class="block truncate py-0.5 text-accent hover:underline">
-                  {s.title || s.url} <span class="text-muted">· {host(s.url)}</span>
+                  {s.title || s.url} <span class="text-muted">· {siteName(s.url) || s.url}</span>
                 </a>
               {/each}
             </div>

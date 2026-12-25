@@ -98,8 +98,16 @@
     return () => clearTimeout(t);
   });
 
-  // --- drag and drop files anywhere on the chat ---
   let composer: ReturnType<typeof Composer> | undefined = $state();
+  // Text another page left for a new chat, such as a Live Wire story.
+  $effect(() => {
+    if (id || !composer || !app.draft) return;
+    composer.setText(app.draft);
+    composer.focus();
+    app.draft = '';
+  });
+
+  // --- drag and drop files anywhere on the chat ---
   let dragDepth = 0;
   let dragging = $state(false);
   const hasFiles = (e: DragEvent) => !!e.dataTransfer?.types.includes('Files');

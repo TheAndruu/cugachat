@@ -1,12 +1,8 @@
 package chat
 
 import (
-	"context"
-	"net/url"
-	"strings"
-	"sync"
-
 	"cugachat/internal/store"
+	"cugachat/internal/tools/fetch"
 )
 
 const (
@@ -57,48 +53,5 @@ func runJobs(jobs []toolJob, done func(i int, r toolResult)) {
 	}
 }
 
-// fetchGate limits how many pages one reply reads at the same time, overall
-// and per site.
-type fetchGate struct {
-	all   chan struct{}
-	mu    sync.Mutex
-	sites map[string]chan struct{}
-}
-
-func newFetchGate() *fetchGate {
-	return &fetchGate{all: make(chan struct{}, maxFetches), sites: map[string]chan struct{}{}}
-}
-
-// enter waits for a turn to read rawURL. Call leave when finished.
-func (g *fetchGate) enter(ctx context.Context, rawURL string) (leave func(), err error) {
-	key := siteOf(rawURL)
-	g.mu.Lock()
-	site := g.sites[key]
-	if site == nil {
-		site = make(chan struct{}, maxFetchesPerSite)
-		g.sites[key] = site
-	}
-	g.mu.Unlock()
-	// Site first, so links queued behind a busy site don't use up the
-	// overall slots.
-	select {
-	case site <- struct{}{}:
-	case <-ctx.Done():
-		return nil, ctx.Err()
-	}
-	select {
-	case g.all <- struct{}{}:
-	case <-ctx.Done():
-		<-site
-		return nil, ctx.Err()
-	}
-	return func() { <-g.all; <-site }, nil
-}
-
-func siteOf(rawURL string) string {
-	u, err := url.Parse(strings.TrimSpace(rawURL))
-	if err != nil {
-		return ""
-	}
-	return strings.TrimPrefix(strings.ToLower(u.Hostname()), "www.")
-}
+// newFetchGate limits how many pages one reply reads at the same time.
+func newFetchGate() *fetch.Gate { return fetch.NewGate(maxFetches, maxFetchesPerSite) }

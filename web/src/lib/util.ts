@@ -1,3 +1,5 @@
+import type { ReasoningEffort, ReasoningMode } from "./types";
+
 /**
  * Downscale and re-encode a photo in the browser before upload. Drawing to a
  * canvas drops all metadata, including EXIF GPS location.
@@ -58,6 +60,50 @@ export function relativeDate(ts: number) {
     day: "numeric",
     year: "numeric",
   });
+}
+
+/** How long ago, e.g. "5 min ago", "3 hours ago", "2 days ago". */
+export function timeAgo(ts: number, now = Date.now()): string {
+  const min = Math.floor((now - ts) / 60_000);
+  if (min < 1) return "just now";
+  if (min < 60) return `${min} min ago`;
+  const hours = Math.floor(min / 60);
+  if (hours < 24) return hours === 1 ? "1 hour ago" : `${hours} hours ago`;
+  const days = Math.floor(hours / 24);
+  return days === 1 ? "1 day ago" : `${days} days ago`;
+}
+
+/** When something soon will happen, e.g. "at 4:00 PM", "tomorrow at 6:00 AM". */
+export function soon(ts: number, now = Date.now()): string {
+  const d = new Date(ts);
+  const time = d.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
+  if (d.toDateString() === new Date(now).toDateString()) return `at ${time}`;
+  const tomorrow = new Date(now);
+  tomorrow.setDate(tomorrow.getDate() + 1);
+  if (d.toDateString() === tomorrow.toDateString()) return `tomorrow at ${time}`;
+  return `${d.toLocaleDateString(undefined, { weekday: "long" })} at ${time}`;
+}
+
+export const effortLabels: Record<ReasoningEffort, string> = { "": "", none: "Off", low: "Low", medium: "Medium", high: "High" };
+
+/** What can be picked for a model that reasons, lowest first. */
+export function effortChoices(mode: ReasoningMode): ReasoningEffort[] {
+  return mode === "toggle" ? ["none", "low", "medium", "high"] : ["low", "medium", "high"];
+}
+
+/** The setting in use: if none that the model has is picked, its lowest. The server applies the same rule. */
+export function shownEffort(mode: ReasoningMode, effort: ReasoningEffort): ReasoningEffort {
+  const choices = effortChoices(mode);
+  return choices.includes(effort) ? effort : choices[0];
+}
+
+/** The site an address is on, e.g. "nypost.com", or "" if it isn't one. */
+export function siteName(url: string): string {
+  try {
+    return new URL(url).hostname.replace(/^www\./, "");
+  } catch {
+    return "";
+  }
 }
 
 export async function copyText(text: string): Promise<boolean> {
@@ -154,4 +200,9 @@ export async function saveText(text: string, name: string, type: string) {
   a.click();
   a.remove();
   setTimeout(() => URL.revokeObjectURL(url), 60_000);
+}
+
+/** What went wrong, for showing to people. */
+export function errorText(e: unknown): string {
+  return e instanceof Error ? e.message : String(e);
 }

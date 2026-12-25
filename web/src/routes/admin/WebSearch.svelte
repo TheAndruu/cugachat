@@ -3,6 +3,7 @@
   import { api } from '../../lib/api';
   import { app } from '../../lib/app.svelte';
   import type { SearchStats, SystemSettings } from '../../lib/types';
+  import { errorText } from '../../lib/util';
 
   let s = $state<SystemSettings | null>(null);
   let testing = $state(false);
@@ -17,7 +18,15 @@
   async function save() {
     if (!s) return;
     try {
-      s = await api.put<SystemSettings>('/api/admin/settings', s);
+      // Only this page's fields: the server keeps the rest as they are.
+      s = await api.put<SystemSettings>('/api/admin/settings', {
+        web_search_enabled: s.web_search_enabled,
+        searxng_url: s.searxng_url,
+        search_results: s.search_results,
+        max_tool_rounds: s.max_tool_rounds,
+        safe_search: s.safe_search,
+        fetch_enabled: s.fetch_enabled,
+      });
       await app.loadBootstrap();
       app.toast('Saved');
     } catch (e) {
@@ -33,7 +42,7 @@
     try {
       testResult = await api.post('/api/admin/search/test', { query: 'zero data retention', searxng_url: s.searxng_url });
     } catch (e) {
-      testError = e instanceof Error ? e.message : String(e);
+      testError = errorText(e);
     } finally {
       testing = false;
     }
@@ -47,7 +56,7 @@
       stats = await api.get<SearchStats>('/api/admin/search/stats?searxng_url=' + encodeURIComponent(s.searxng_url));
     } catch (e) {
       stats = null;
-      statsError = e instanceof Error ? e.message : String(e);
+      statsError = errorText(e);
     } finally {
       statsLoading = false;
     }

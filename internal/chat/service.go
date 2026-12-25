@@ -102,9 +102,10 @@ func (s *Service) ConnectCustom(c *store.CustomProvider) (*custom.Server, string
 	return &custom.Server{Kind: c.Kind, Name: c.Name, BaseURL: c.BaseURL}, key, nil
 }
 
-// patience is how long to wait for a title or summary. The admin's own server
-// may be slow, or busy writing the reply.
-func patience(m *store.Model, usual time.Duration) time.Duration {
+// Patience is how long to wait for an answer that nobody watches being written,
+// such as a title or summary. The admin's own server may be slow, or busy
+// writing a reply.
+func Patience(m *store.Model, usual time.Duration) time.Duration {
 	if m.Custom {
 		return 10 * time.Minute
 	}
@@ -405,6 +406,11 @@ func (s *Service) addStep(g *Generation, ts *turnState, step store.ToolStep) {
 	g.emit(Event{Type: "tool", Data: steps})
 }
 
+// RecordUsage saves what a model call outside a chat used, and what it cost.
+func (s *Service) RecordUsage(userID int64, m *store.Model, kind string, u provider.Usage) {
+	s.recordUsage(userID, nil, m, kind, u)
+}
+
 func (s *Service) recordUsage(userID int64, msgID *string, m *store.Model, kind string, u provider.Usage) {
 	if u.PromptTokens == 0 && u.CompletionTokens == 0 {
 		return
@@ -573,7 +579,7 @@ func toolDefs(fetchEnabled bool) []provider.Tool {
 	return tools
 }
 
-func (s *Service) runTool(ctx context.Context, sys store.SystemSettings, gate *fetchGate, call provider.ToolCall) (store.ToolStep, string) {
+func (s *Service) runTool(ctx context.Context, sys store.SystemSettings, gate *fetch.Gate, call provider.ToolCall) (store.ToolStep, string) {
 	var args struct {
 		Query string `json:"query"`
 		URL   string `json:"url"`
@@ -611,9 +617,9 @@ func (s *Service) runSearch(ctx context.Context, sys store.SystemSettings, q str
 }
 
 // runFetch reads a page once gate allows it; the page is nil if that failed.
-func (s *Service) runFetch(ctx context.Context, gate *fetchGate, u string) (store.ToolStep, *fetch.Page) {
+func (s *Service) runFetch(ctx context.Context, gate *fetch.Gate, u string) (store.ToolStep, *fetch.Page) {
 	step := store.ToolStep{Tool: "fetch_url", Input: u}
-	leave, err := gate.enter(ctx, u)
+	leave, err := gate.Enter(ctx, u)
 	if err != nil {
 		step.Error = err.Error()
 		return step, nil
@@ -663,7 +669,7 @@ func (s *Service) makeTitle(p StartParams, first *store.Message, sys store.Syste
 			model = m
 		}
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), patience(model, 60*time.Second))
+	ctx, cancel := context.WithTimeout(context.Background(), Patience(model, 60*time.Second))
 	defer cancel()
 	title := fallbackTitle(first.Content, first.Attachments)
 	if prov, key, err := s.Connect(ctx, model.Provider); err == nil {
@@ -704,8 +710,11 @@ func (s *Service) makeTitle(p StartParams, first *store.Message, sys store.Syste
 
 var thinkRe = regexp.MustCompile(`(?s)<think>.*?</think>`)
 
+// StripThinking removes the reasoning that some models put in their answer.
+func StripThinking(s string) string { return thinkRe.ReplaceAllString(s, "") }
+
 func cleanTitle(s string) string {
-	s = thinkRe.ReplaceAllString(s, "")
+	s = StripThinking(s)
 	s = strings.TrimSpace(strings.Split(strings.TrimSpace(s), "\n")[0])
 	s = strings.Trim(s, "\"'`*#. ")
 	s = strings.TrimPrefix(s, "Title: ")

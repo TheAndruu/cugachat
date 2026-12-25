@@ -206,6 +206,7 @@ type wireChunk struct {
 	Usage *Usage `json:"usage"`
 	Error *struct {
 		Message string `json:"message"`
+		Code    any    `json:"code"` // OpenRouter gives the HTTP status; others have words, or nothing
 	} `json:"error"`
 }
 
@@ -265,7 +266,11 @@ func (c *OpenAICompat) ChatStream(ctx context.Context, apiKey string, req ChatRe
 			continue
 		}
 		if ch.Error != nil {
-			return nil, &APIError{Status: resp.StatusCode, Message: ch.Error.Message}
+			status := resp.StatusCode
+			if code, ok := ch.Error.Code.(float64); ok && code >= 400 && code < 600 {
+				status = int(code)
+			}
+			return nil, &APIError{Status: status, Message: ch.Error.Message}
 		}
 		if ch.Usage != nil {
 			res.Usage = ch.Usage

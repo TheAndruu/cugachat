@@ -2,12 +2,14 @@ package httpapi
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
 	"os"
 	"runtime"
+	"slices"
 	"strings"
 	"time"
 
@@ -446,14 +448,23 @@ func (s *Server) adminGetSettings(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, st)
 }
 
+// adminSetSettings changes the settings that are in the request, and keeps the
+// others: they may have been changed on another page or device since.
 func (s *Server) adminSetSettings(w http.ResponseWriter, r *http.Request) {
+	change := json.RawMessage("{}")
+	if !readJSON(w, r, &change) {
+		return
+	}
+	s.settingsMu.Lock()
+	defer s.settingsMu.Unlock()
 	old, err := s.Store.GetSystemSettings(r.Context())
 	if err != nil {
 		s.internalError(w, r, err)
 		return
 	}
 	st := old
-	if !readJSON(w, r, &st) {
+	if json.Unmarshal(change, &st) != nil {
+		writeError(w, http.StatusBadRequest, "invalid JSON body")
 		return
 	}
 	st.SearxngURL = strings.TrimRight(strings.TrimSpace(st.SearxngURL), "/")
@@ -512,7 +523,29 @@ func (s *Server) adminSetSettings(w http.ResponseWriter, r *http.Request) {
 	if st.SafeSearch < 0 || st.SafeSearch > 2 {
 		st.SafeSearch = 1
 	}
-	for _, id := range []int64{st.TitleModelID, st.DefaultModelID} {
+	switch st.LiveEffort {
+	case "", "none", "low", "medium", "high":
+	default:
+		st.LiveEffort = ""
+	}
+	if !slices.Contains(store.LiveIntervals, st.LiveIntervalMinutes) {
+		st.LiveIntervalMinutes = store.DefaultSystemSettings().LiveIntervalMinutes
+	}
+	if st.LiveQuietStart < 0 || st.LiveQuietStart > 23 || st.LiveQuietEnd < 0 || st.LiveQuietEnd > 23 {
+		writeError(w, http.StatusBadRequest, "quiet hours must be hours of the day")
+		return
+	}
+	if st.LiveItemCap < 1 || st.LiveItemCap > 100 {
+		writeError(w, http.StatusBadRequest, "new items per source must be between 1 and 100")
+		return
+	}
+	// Its model may be removed while it's on. That pauses it, and mustn't get
+	// in the way of saving other settings.
+	if st.LiveEnabled && st.LiveModelID == 0 && (!old.LiveEnabled || old.LiveModelID != 0) {
+		writeError(w, http.StatusBadRequest, "pick a model before turning Live Wire on")
+		return
+	}
+	for _, id := range []int64{st.TitleModelID, st.DefaultModelID, st.LiveModelID} {
 		if id != 0 {
 			if _, err := s.Store.GetModel(r.Context(), id); err != nil {
 				writeError(w, http.StatusBadRequest, "unknown model selected")
@@ -527,6 +560,10 @@ func (s *Server) adminSetSettings(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if err := s.Store.SetSystemSettings(r.Context(), st); err != nil {
+		s.internalError(w, r, err)
+		return
+	}
+	if err := s.Live.SettingsChanged(r.Context(), old, st); err != nil {
 		s.internalError(w, r, err)
 		return
 	}

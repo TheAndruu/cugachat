@@ -28,6 +28,7 @@ import (
 	"cugachat/internal/config"
 	"cugachat/internal/httpapi"
 	"cugachat/internal/installer"
+	"cugachat/internal/livewire"
 	"cugachat/internal/provider"
 	"cugachat/internal/provider/deepinfra"
 	"cugachat/internal/secrets"
@@ -142,6 +143,7 @@ func serve() error {
 		Store: st, Hub: hub, Providers: providers, Secrets: box, Fetcher: fetch.New(),
 		UploadsDir: cfg.UploadsDir(), Log: log,
 	}
+	live := &livewire.Service{Store: st, Chat: chatSvc, Fetcher: chatSvc.Fetcher, ImagesDir: cfg.LiveImagesDir(), Log: log}
 	static, err := fs.Sub(web.Dist, "dist")
 	if err != nil {
 		return err
@@ -150,6 +152,7 @@ func serve() error {
 		Store:      st,
 		Sessions:   &auth.Sessions{Store: st, CookieSecure: cfg.CookieSecure},
 		Chat:       chatSvc,
+		Live:       live,
 		Providers:  providers,
 		Log:        log,
 		Static:     static,
@@ -168,6 +171,7 @@ func serve() error {
 	}
 
 	go maintenance(ctx, st, srv, cfg, log)
+	live.Start(ctx)
 
 	httpSrv := &http.Server{
 		Addr:              cfg.Addr,
@@ -192,14 +196,16 @@ func serve() error {
 	sctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 	hub.Shutdown(sctx) // saves partial replies as interrupted
+	live.Wait(sctx)
 	return httpSrv.Shutdown(sctx)
 }
 
 // maintenanceHour is when the nightly jobs run, in the server's time zone (TZ).
 const maintenanceHour = 3
 
-// maintenance runs periodic jobs: trash purge, session cleanup, nightly
-// backup, and a daily model sync that auto-disables models that lost ZDR.
+// maintenance runs periodic jobs: trash purge, session cleanup, Live Wire
+// cleanup, nightly backup, and a daily model sync that auto-disables models
+// that lost ZDR.
 // They run shortly after start, then nightly at maintenanceHour. The startup
 // run skips the backup if a recent one exists, so restarts don't pile up
 // backups.
@@ -212,6 +218,10 @@ func maintenance(ctx context.Context, st *store.Store, srv *httpapi.Server, cfg 
 		}
 		if err := st.DeleteExpiredSessions(ctx); err != nil {
 			log.Error("session cleanup", "err", err)
+		}
+		// Every refresh cleans up too; this is for when it's off.
+		if err := st.PruneLive(ctx, cfg.LiveImagesDir()); err != nil {
+			log.Error("live wire cleanup", "err", err)
 		}
 		if startup && recentBackup(cfg.BackupsDir(), 20*time.Hour) {
 			log.Info("backup skipped: a recent one exists")

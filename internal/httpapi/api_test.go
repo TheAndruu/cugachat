@@ -16,6 +16,7 @@ import (
 	"net/http/cookiejar"
 	"net/http/httptest"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -24,6 +25,7 @@ import (
 
 	"cugachat/internal/auth"
 	"cugachat/internal/chat"
+	"cugachat/internal/livewire"
 	"cugachat/internal/provider"
 	"cugachat/internal/secrets"
 	"cugachat/internal/store"
@@ -122,6 +124,7 @@ type harness struct {
 	other *fakeProvider
 	token string
 	chat  *chat.Service
+	live  *livewire.Service
 }
 
 func newHarness(t *testing.T) *harness {
@@ -148,8 +151,9 @@ func newHarness(t *testing.T) *harness {
 		Providers: providers, Log: log, Version: "test",
 		UploadsDir: filepath.Join(dir, "uploads"), BackupsDir: filepath.Join(dir, "backups"), DBPath: filepath.Join(dir, "t.db"),
 	}
+	s.Live = &livewire.Service{Store: st, Chat: s.Chat, Fetcher: fetch.NewInsecureForTests(), ImagesDir: filepath.Join(dir, "live-images"), Log: log}
 	s.SetSetupToken("setup-token")
-	h := &harness{t: t, srv: httptest.NewServer(s.Handler()), fake: fake, other: other, chat: s.Chat}
+	h := &harness{t: t, srv: httptest.NewServer(s.Handler()), fake: fake, other: other, chat: s.Chat, live: s.Live}
 	t.Cleanup(h.srv.Close)
 	return h
 }
@@ -248,6 +252,23 @@ func (h *harness) setupAdmin() (*http.Client, int64) {
 	return admin, zdrID
 }
 
+// addUser creates a user and gets them past their temporary password.
+func (h *harness) addUser(admin *http.Client, name string) *http.Client {
+	h.t.Helper()
+	var created struct {
+		TemporaryPassword string `json:"temporary_password"`
+	}
+	h.do(admin, "POST", "/api/admin/users", map[string]string{"username": name}, &created)
+	c := h.client()
+	if code := h.do(c, "POST", "/api/login", map[string]string{"username": name, "password": created.TemporaryPassword}, nil); code != 200 {
+		h.t.Fatalf("log in %s: %d", name, code)
+	}
+	if code := h.do(c, "POST", "/api/me/password", map[string]string{"current_password": created.TemporaryPassword, "new_password": "long-enough-pw"}, nil); code >= 300 {
+		h.t.Fatalf("change %s's password: %d", name, code)
+	}
+	return c
+}
+
 func (h *harness) newChat(c *http.Client) string {
 	var conv store.Conversation
 	h.do(c, "POST", "/api/conversations", map[string]any{}, &conv)
@@ -332,6 +353,41 @@ func TestChatFlow(t *testing.T) {
 	h.do(admin, "GET", "/api/search?q=hello", nil, &hits)
 	if len(hits) != 1 || hits[0].ConversationID != convID {
 		t.Fatalf("search: %+v", hits)
+	}
+}
+
+// The settings pages send only what was changed on them, so they don't undo
+// each other's changes, even at the same time.
+func TestSettingsAreMerged(t *testing.T) {
+	h := newHarness(t)
+	admin, modelID := h.setupAdmin()
+	changes := map[string]any{"web_search_enabled": true, "search_results": 3, "max_tool_rounds": 9, "safe_search": 2, "title_model_id": modelID,
+		"live_interval_minutes": 360, "live_quiet_start": 1, "live_quiet_end": 5, "live_item_cap": 7, "tts_speed": 1.5}
+	var wg sync.WaitGroup
+	for k, v := range changes {
+		wg.Go(func() {
+			if code := h.do(admin, "PUT", "/api/admin/settings", map[string]any{k: v}, nil); code != 200 {
+				t.Errorf("%s: %d", k, code)
+			}
+		})
+	}
+	wg.Wait()
+	var got map[string]any
+	h.do(admin, "GET", "/api/admin/settings", nil, &got)
+	for k, v := range changes {
+		if fmt.Sprint(got[k]) != fmt.Sprint(v) {
+			t.Errorf("%s = %v, want %v", k, got[k], v)
+		}
+	}
+	// A refused change leaves everything as it was.
+	for _, bad := range []any{map[string]any{"live_item_cap": 0, "search_results": 5}, map[string]any{"live_item_cap": "many"}, []int{1}} {
+		if code := h.do(admin, "PUT", "/api/admin/settings", bad, nil); code != 400 {
+			t.Errorf("%v: %d", bad, code)
+		}
+	}
+	var after map[string]any
+	if h.do(admin, "GET", "/api/admin/settings", nil, &after); !reflect.DeepEqual(got, after) {
+		t.Errorf("%v became %v", got, after)
 	}
 }
 

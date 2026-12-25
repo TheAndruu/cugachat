@@ -146,7 +146,8 @@
     if (!settings) return;
     if (patch.zdr_only === false && !confirm('Allow models without zero data retention? Partner-served models (e.g. Google, Anthropic) keep data under their own policies.')) return;
     try {
-      settings = await api.put<SystemSettings>('/api/admin/settings', { ...settings, ...patch });
+      // Only what changed: the server keeps the rest as they are.
+      settings = await api.put<SystemSettings>('/api/admin/settings', patch);
       if (patch.zdr_only) models = await api.get<AdminModel[]>('/api/admin/models');
       await app.loadBootstrap();
     } catch (e) {

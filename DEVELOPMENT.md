@@ -28,6 +28,7 @@ make docker   # multi-arch image build
   - `provider/deepinfra`: the built-in inference provider
   - `provider/custom`: OpenAI-compatible servers the admin adds
   - `tools/{search,fetch}`: web search and link reading
+  - `livewire`: the news feeds: schedule, feed reading, summaries
   - `attach`: uploads
   - `stt`: the client for an OpenAI-compatible speech-to-text server
   - `tts`: the client for an OpenAI-compatible text-to-speech server
@@ -49,7 +50,7 @@ The app reads these environment variables:
 | `CUGACHAT_ADDR` | Default `:8080`. |
 | `CUGACHAT_COOKIE_SECURE` | `auto` (the default), `true` or `false`. |
 | `CUGACHAT_LOG_LEVEL` | Log level. |
-| `TZ` | Timezone. |
+| `TZ` | Timezone, also for Live Wire's schedule and quiet hours. |
 
 The master key encrypts provider API keys at rest. It's kept out of the data volume, so database backups never contain it.
 
@@ -117,10 +118,46 @@ One-time setup in the fork:
 - **Cross-site protection:**
   - state-changing API calls must carry a custom header, so cross-site requests are refused;
   - a strict CSP is set, with no inline scripts and no external images. This also blocks tracking pixels in model output.
-- **Link reading is protected against SSRF.** Every connection is checked against the IP actually dialed. It can't reach private ranges, other containers or CGNAT/VPN ranges (`100.64.0.0/10`), even through redirects or DNS rebinding.
+- **Link reading is protected against SSRF.** Every connection is checked against the IP actually dialed. It can't reach private ranges, other containers or CGNAT/VPN ranges (`100.64.0.0/10`), even through redirects or DNS rebinding. Live Wire reads feeds, articles and pictures the same way.
 - **Photos** are downscaled and re-encoded in the browser before upload, which strips EXIF data.
 - **No container is given the Docker socket.** The updater runs on the host.
 - **Hardened containers:** the app and Caddy run as non-root, read-only, distroless containers with all capabilities dropped.
+
+## Live Wire
+
+A refresh (`internal/livewire/livewire.go`) goes through these steps:
+
+1. **Read the sources** that at least one active person follows, once each, however many follow them. Only what changed is downloaded (`ETag`, `Last-Modified`). Most sources are feeds; for the rest, see [Pages without a feed](#pages-without-a-feed). A source that fails is tried again at the next refresh, then less and less often, down to once a day.
+2. **Read the new articles**, also once each. Locked or unreadable ones are skipped for good; ones that didn't load are tried up to three times. In feeds where several items share one link, such as service alerts, each item's own text is used instead, or its title if it has none.
+3. **Sort each person's items** with one model call (more for very long lists): drop excluded topics and ads, and group items about the same story.
+4. **Write each story** with one model call. If several people get exactly the same articles, it's written once, even if they come from different feeds.
+5. **Save** the entries, and copies of their pictures in `/data/live-images`.
+
+How it holds up when things go wrong:
+
+- **An item is done only when it was used, excluded or skipped** (`live_seen`). Anything a failed call was meant to handle comes back in the next refresh, up to three times.
+- **A busy model is asked again** after 2 seconds, 10 seconds and a minute. If that doesn't help, or its answers are no use, a short test question shows whether the model is the problem (`ask` in `model.go`). If so, the refresh ends and the admin page says why. If not, it's about that one text, which the provider may refuse to handle. Then a list is split until only the item in question is left out, and a story is written from half of its articles.
+- **The model only provides text.** Links and pictures come from the sources and articles, and Markdown and addresses are removed from its answers, so an article can't use it to plant a link.
+- **Broken feeds are read as far as possible.** Stray characters and tags are cleaned up, a wrong or missing charset is guessed, and after a part that makes no sense, reading goes on with the next item.
+- **The log doesn't say what people follow.** It has a source's number, and errors go through `withoutAddress`, because Go's network errors include the address.
+- **There's no fallback model.** If the chosen one is turned off or removed, Live Wire pauses.
+- **Refreshes never overlap**, and after downtime there's one, not one per missed time.
+- **`PruneLive` deletes** entries and pictures after a week, at every refresh and nightly. `live_seen` is kept for 30 days, or old items that a feed still lists would come back.
+
+Finding a site's feeds (`internal/livewire/probe.go`): the ones its page advertises (`<link rel="alternate">`), or else links that look like a feed, pages that list feeds, and the usual addresses, including the one used by Arc, a publishing system many newspapers and TV stations share. A few articles from each are opened to see if they can be read. If there's no feed, or only ones that seem to be about something else, the page itself is offered.
+
+### Pages without a feed
+
+A page (`internal/livewire/page.go`) is split into passages: headings, paragraphs, table rows and links. They're compared by their text with the ones stored from the last time (`live_pages`), so stories don't need links, and moving things around isn't news.
+
+- **Nothing new, no model call.** Clock times and "5 minutes ago" are ignored, and passages that left the page are remembered for a day, since many pages take turns showing things.
+- **Short texts keep their name.** "Closed" says nothing by itself, so it's stored with the name beside it or the heading above it. A status such as "US 50: open" is compared by that name, and every change is news, also one back to how it was.
+- **Otherwise, one model call** for everyone who follows the page. It gets the new passages, what the page said before with the same link or about the same thing, and what was removed, and picks out the stories. Its cost goes to the person who has followed the page the longest.
+- **A story with a link** becomes an item like a feed's, and its article is read. Without one, the text on the page is the article (`live_items.body`).
+- **The new version is saved together with its stories.** If the model fails or the page comes back empty, the old one stays, and the next refresh finds the same changes.
+- **On the first look**, everything is new, so the model is told to pick only what's current. Linked articles that turn out to be more than a week old are skipped.
+
+To try it without a provider, add a small OpenAI-compatible server of your own as a custom provider, or see the fake model in `refresh_test.go`.
 
 ## Speech to text
 

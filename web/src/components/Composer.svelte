@@ -4,7 +4,7 @@
   import { api } from '../lib/api';
   import { app } from '../lib/app.svelte';
   import type { Attachment, ContextEstimate, ReasoningEffort, ReasoningMode } from '../lib/types';
-  import { isTouch, prepareImage } from '../lib/util';
+  import { effortChoices, effortLabels, isTouch, prepareImage, shownEffort } from '../lib/util';
   import { filenameFor, formatSeconds, isInstalledApp, micBlockedMessage, micLevel, pickMimeType } from '../lib/recorder';
   import { speaker } from '../lib/speaker.svelte';
   import { onDestroy } from 'svelte';
@@ -63,13 +63,8 @@
   const inputTokens = $derived(
     (text.trim() ? Math.ceil(text.length / 4) : 0) + pending.reduce((n, p) => n + (p.att?.tokens ?? (p.preview ? 1000 : 0)), 0),
   );
-  // Unset, or "Off" on a model that can't stop reasoning, means the model's
-  // lowest setting; the server applies the same rule.
-  const lowest = $derived<ReasoningEffort>(reasoning === 'toggle' ? 'none' : 'low');
-  const shownEffort = $derived<ReasoningEffort>(effort === '' || (effort === 'none' && reasoning !== 'toggle') ? lowest : effort);
-  const effortLabels: Record<ReasoningEffort, string> = { '': '', none: 'Off', low: 'Low', medium: 'Medium', high: 'High' };
-
-  const effortChoices = $derived<ReasoningEffort[]>(reasoning === 'toggle' ? ['none', 'low', 'medium', 'high'] : ['low', 'medium', 'high']);
+  const efforts = $derived(effortChoices(reasoning));
+  const currentEffort = $derived(shownEffort(reasoning, effort));
   let effortOpen = $state(false);
   let effortMenu: HTMLDivElement | undefined = $state();
   let effortButton: HTMLButtonElement | undefined = $state();
@@ -463,17 +458,17 @@
         <div class="relative shrink-0" bind:this={effortMenu}>
           <button
             bind:this={effortButton}
-            class="flex h-9 items-center gap-1.5 whitespace-nowrap rounded-full px-3 text-sm transition-colors {shownEffort !== lowest
+            class="flex h-9 items-center gap-1.5 whitespace-nowrap rounded-full px-3 text-sm transition-colors {currentEffort !== efforts[0]
               ? 'bg-accent-soft text-accent'
               : 'text-muted hover:bg-surface-2'}"
             title="How much the model thinks before answering"
-            aria-label="Reasoning effort: {effortLabels[shownEffort]}"
+            aria-label="Reasoning effort: {effortLabels[currentEffort]}"
             aria-expanded={effortOpen}
             onclick={() => (effortOpen = !effortOpen)}
             {disabled}
           >
             <Icon name="brain" size={17} />
-            <span>{effortLabels[shownEffort]}</span>
+            <span>{effortLabels[currentEffort]}</span>
           </button>
           {#if effortOpen}
             <div
@@ -481,14 +476,14 @@
               role="group"
               aria-label="Reasoning effort"
             >
-              {#each effortChoices as e (e)}
+              {#each efforts as e (e)}
                 <button
-                  class="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-sm {e === shownEffort ? 'text-accent' : 'hover:bg-surface-2'}"
-                  aria-current={e === shownEffort}
+                  class="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-sm {e === currentEffort ? 'text-accent' : 'hover:bg-surface-2'}"
+                  aria-current={e === currentEffort}
                   onclick={() => pickEffort(e)}
                 >
                   <span class="flex-1">{effortLabels[e]}</span>
-                  {#if e === shownEffort}<Icon name="check" size={15} />{/if}
+                  {#if e === currentEffort}<Icon name="check" size={15} />{/if}
                 </button>
               {/each}
             </div>

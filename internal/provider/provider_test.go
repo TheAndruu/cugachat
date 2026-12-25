@@ -3,6 +3,7 @@ package provider
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -60,5 +61,26 @@ func TestChatStreamAPIError(t *testing.T) {
 	_, err := (&OpenAICompat{BaseURL: srv.URL}).ChatStream(context.Background(), "bad", ChatRequest{}, func(Delta) {})
 	if err == nil || !strings.Contains(err.Error(), "Invalid API key") || !strings.Contains(err.Error(), "401") {
 		t.Fatalf("got %v", err)
+	}
+}
+
+// An error can also come once the reply has started.
+func TestChatStreamErrorInStream(t *testing.T) {
+	for body, want := range map[string]int{
+		`{"error":{"message":"busy","code":429}}`:                 429,
+		`{"error":{"message":"busy","code":"rate_limited"}}`:      200,
+		`{"error":{"message":"busy"},"choices":[]}`:               200,
+		`{"error":{"message":"busy","code":1301},"choices":null}`: 200,
+	} {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "text/event-stream")
+			w.Write([]byte("data: {\"choices\":[{\"delta\":{\"content\":\"Hel\"}}]}\n\ndata: " + body + "\n\n"))
+		}))
+		_, err := (&OpenAICompat{BaseURL: srv.URL}).ChatStream(context.Background(), "k", ChatRequest{}, func(Delta) {})
+		srv.Close()
+		var api *APIError
+		if !errors.As(err, &api) || api.Status != want || api.Message != "busy" {
+			t.Errorf("%s: %v, want status %d", body, err, want)
+		}
 	}
 }

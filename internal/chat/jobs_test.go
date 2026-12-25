@@ -47,7 +47,7 @@ func TestFetchGate(t *testing.T) {
 		var jobs []toolJob
 		for _, u := range urls {
 			jobs = append(jobs, toolJob{parallel: true, run: func() toolResult {
-				leave, err := gate.enter(context.Background(), u)
+				leave, err := gate.Enter(context.Background(), u)
 				if err != nil {
 					t.Error(err)
 					return toolResult{}
@@ -85,12 +85,12 @@ func TestFetchGateCancel(t *testing.T) {
 	gate := newFetchGate()
 	ctx, cancel := context.WithCancel(t.Context())
 	for range maxFetchesPerSite {
-		if _, err := gate.enter(ctx, "https://example.com/"); err != nil {
+		if _, err := gate.Enter(ctx, "https://example.com/"); err != nil {
 			t.Fatal(err)
 		}
 	}
 	cancel()
-	if _, err := gate.enter(ctx, "https://example.com/"); err == nil {
+	if _, err := gate.Enter(ctx, "https://example.com/"); err == nil {
 		t.Fatal("entered a full site after cancel")
 	}
 }
