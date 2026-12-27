@@ -48,6 +48,12 @@
     }
   }
 
+  // Asks first: the next source moves up to where this one's button was, so a
+  // second press would remove that too.
+  function remove(s: LiveSource) {
+    if (confirm(`Remove ${s.title}?`)) follow(s, false);
+  }
+
   async function exclude(change: { add?: string[]; remove?: string[] }) {
     try {
       const r = await api.post<{ excludes: string[] }>('/api/live/excludes', change);
@@ -93,7 +99,7 @@
             {#each own as s (s.id)}
               <li class="flex items-center gap-2 py-2">
                 {@render about(s)}
-                <button class="icon-btn size-8" onclick={() => follow(s, false)} aria-label="Remove {s.title}"><Icon name="x" size={16} /></button>
+                <button class="icon-btn size-8" onclick={() => remove(s)} aria-label="Remove {s.title}"><Icon name="trash" size={16} /></button>
               </li>
             {/each}
           </ul>
