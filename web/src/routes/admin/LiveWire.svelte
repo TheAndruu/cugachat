@@ -83,6 +83,7 @@
     live = await api.post<AdminLive>('/api/admin/live/sources', { url });
   }
   async function remove(src: LiveSource) {
+    if (!confirm(`Remove ${src.title} from the suggestions? People who follow it keep it.`)) return;
     try {
       live = await api.del<AdminLive>('/api/admin/live/sources/' + src.id);
     } catch (e) {
@@ -194,7 +195,7 @@
                 <div class="truncate text-xs text-muted">{siteName(src.site_url || src.url)}{src.page ? ' · no feed found' : ''}{src.checked_at ? ` · checked ${timeAgo(src.checked_at)}` : ''}</div>
                 {#if src.error}<div class="text-xs text-danger">{src.error}</div>{/if}
               </div>
-              <button class="icon-btn size-8" onclick={() => remove(src)} aria-label="Remove {src.title}"><Icon name="x" size={16} /></button>
+              <button class="icon-btn size-8" onclick={() => remove(src)} aria-label="Remove {src.title}"><Icon name="trash" size={16} /></button>
             </li>
           {/each}
         </ul>
