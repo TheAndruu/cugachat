@@ -174,7 +174,7 @@ class AppState {
     try {
       this.liveUnread = (await api.get<{ unread: number }>('/api/live/unread')).unread;
     } catch {
-      // Just a number in the menu: try again next time.
+      // Just a count of new stories: try again next time.
     }
   }
 

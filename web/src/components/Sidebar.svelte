@@ -116,11 +116,6 @@
             >
               <Icon name="zap" size={18} class="text-muted" />
               <span class="flex-1">Live Wire</span>
-              {#if app.liveUnread}
-                <span class="badge rounded-full bg-accent text-accent-fg tabular-nums" aria-label="{app.liveUnread} new">
-                  {app.liveUnread > 99 ? '99+' : app.liveUnread}
-                </span>
-              {/if}
             </a>
           {/if}
           <a
