@@ -24,10 +24,21 @@ use_default_settings:
 # Engines SearXNG ships disabled that we want on (merged by name with the
 # defaults above).
 engines:
+  # DuckDuckGo answers with a CAPTCHA and Brave with HTTP 429 ("too many
+  # requests") from this network, so they only add failed requests. Brave
+  # must stay listed (disabled) rather than removed: its image/news/video
+  # engines reference its network config.
+  - name: duckduckgo
+    disabled: true
   - name: brave
-    disabled: false
+    disabled: true
+  # US-based engines that answer from here.
   - name: yahoo
     disabled: false
+  - name: bing
+    disabled: false
+    # Bing's HTTP/3 attempt gets reset on this network; HTTP/2 works.
+    enable_http3: false
 
 general:
   instance_name: "CugaChat Search"
@@ -57,6 +68,8 @@ search:
     - html
     - json
   safe_search: 1
+  # CugaChat doesn't send an Accept-Language header; bias results to US English.
+  default_lang: "en-US"
   autocomplete: ""
 
 outgoing:
