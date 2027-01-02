@@ -17,15 +17,17 @@
   const onFolders = $derived(router.route.name === 'folders' || router.route.name === 'folder');
   const onLive = $derived(router.route.name === 'live');
   const pinned = $derived(app.conversations.filter((c) => c.pinned));
-  const unfiled = $derived(app.conversations.filter((c) => !c.pinned && c.folder_id === null));
-  // Only the most recent loose chats are listed, to keep the list short;
-  // older ones are found with search. Chats in folders are on the Folders
-  // page instead. Pinned chats are always listed, and so are the open chat
-  // and any chat changed from a chat's options this session: pinning or
-  // moving keeps a chat's place by date, so an old chat unpinned or taken out
-  // of a folder would otherwise vanish right after.
+  const recent = $derived(app.conversations.filter((c) => !c.pinned));
+  const folderNames = $derived(new Map(app.folders.map((f) => [f.id, f.name])));
+  // Only the most recent chats are listed, to keep the list short; older
+  // ones are found with search. Chats in folders stay here too (with their
+  // folder shown on the row), alongside the Folders page. Pinned chats are
+  // always listed, and so are the open chat and any chat changed from a
+  // chat's options this session: pinning or moving keeps a chat's place by
+  // date, so an old chat unpinned or taken out of a folder would otherwise
+  // vanish right after.
   const RECENT_LIMIT = 20;
-  const shown = $derived(unfiled.filter((c, i) => i < RECENT_LIMIT || c.id === activeId || app.changedChats.has(c.id)));
+  const shown = $derived(recent.filter((c, i) => i < RECENT_LIMIT || c.id === activeId || app.changedChats.has(c.id)));
   const groups = $derived.by(() => {
     const out: { label: string; items: Conversation[] }[] = [];
     for (const c of shown) {
@@ -64,9 +66,16 @@
 </script>
 
 {#snippet convRow(c: Conversation)}
+  {@const folderName = c.folder_id !== null ? folderNames.get(c.folder_id) : undefined}
   <div class="group relative flex items-center rounded-lg {activeId === c.id ? 'bg-surface-3' : 'hover:bg-surface-2'}">
-    <a href={'/c/' + c.id} use:link onclick={close} class="min-w-0 flex-1 truncate py-2 pl-3 pr-1 text-sm">
-      {c.title || 'New chat'}
+    <a href={'/c/' + c.id} use:link onclick={close} class="min-w-0 flex-1 py-2 pl-3 pr-1">
+      <span class="block truncate text-sm">{c.title || 'New chat'}</span>
+      {#if folderName}
+        <span class="mt-0.5 flex items-center gap-1 text-xs text-muted">
+          <Icon name="folder" size={12} class="shrink-0" />
+          <span class="truncate">{folderName}</span>
+        </span>
+      {/if}
     </a>
     <button
       class="icon-btn size-8 opacity-100 sm:opacity-0 sm:group-hover:opacity-100 {activeId === c.id ? 'sm:opacity-100' : ''}"
@@ -139,7 +148,7 @@
             {#each g.items as c (c.id)}{@render convRow(c)}{/each}
           {/each}
 
-          {#if unfiled.length > shown.length}
+          {#if recent.length > shown.length}
             <p class="px-3 pb-1 pt-3 text-xs text-muted">Older chats: use search to find them.</p>
           {/if}
 

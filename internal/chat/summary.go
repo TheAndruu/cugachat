@@ -171,7 +171,7 @@ const summaryRequest = `[Note from the chat app, not the user] This conversation
 
 Write a summary of the conversation so far for your own memory, so you can continue it seamlessly. If the system prompt already contains a summary of even earlier conversation, merge it in. Keep everything you may need later: facts the user shared about themselves or their situation, their preferences and instructions, decisions and conclusions reached, names, numbers and dates, code or text being worked on (quote short important pieces exactly), and open questions or unfinished tasks. Leave out greetings and repetition.
 
-Write in the third person ("The user…", "The assistant…"), in the language of the conversation, in at most about 700 words. Reply with the summary only.`
+Write in the third person ("The user…", "The assistant…"), in the language of the conversation, in at most about 700 words. Reply with the summary only. Do not include charts or code blocks in the summary.`
 
 // summaryMaxTokens is the room left for the summary itself (and any reasoning).
 const summaryMaxTokens = 2000

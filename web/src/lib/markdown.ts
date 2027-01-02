@@ -1,5 +1,6 @@
 import { Marked, type Tokens } from 'marked';
 import DOMPurify from 'dompurify';
+import { MAX_CHARTS, parseChart, type ChartSpec } from './chart';
 import { siteName } from './util';
 
 // Heavy renderers load on first use so the initial bundle stays small on phones.
@@ -34,16 +35,33 @@ function escapeHtml(s: string) {
   return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 }
 
+// Chart specs are collected during a synchronous marked.parse call, then handed
+// back to Markdown.svelte to mount a ChartBlock into each placeholder. Null
+// while streaming, so an incomplete fence stays a normal code block.
+let chartSink: ChartSpec[] | null = null;
+
+function codeBlock(token: Tokens.Code): string {
+  const lang = (token.lang || '').trim().split(/\s+/)[0].replace(/[^\w+#.-]/g, '');
+  const cls = lang ? ` class="language-${lang}"` : '';
+  return (
+    `<div class="codeblock"><div class="codebar"><span>${escapeHtml(lang || 'text')}</span>` +
+    `<button type="button" data-copy>Copy</button></div><pre><code${cls}>${escapeHtml(token.text)}</code></pre></div>`
+  );
+}
+
 const marked = new Marked({ gfm: true, breaks: false });
 marked.use({
   renderer: {
     code(token: Tokens.Code) {
-      const lang = (token.lang || '').trim().split(/\s+/)[0].replace(/[^\w+#.-]/g, '');
-      const cls = lang ? ` class="language-${lang}"` : '';
-      return (
-        `<div class="codeblock"><div class="codebar"><span>${escapeHtml(lang || 'text')}</span>` +
-        `<button type="button" data-copy>Copy</button></div><pre><code${cls}>${escapeHtml(token.text)}</code></pre></div>`
-      );
+      const lang = (token.lang || '').trim().split(/\s+/)[0];
+      if (lang === 'chart' && chartSink && chartSink.length < MAX_CHARTS) {
+        const spec = parseChart(token.text);
+        if (spec) {
+          const index = chartSink.push(spec) - 1;
+          return `<div class="chart-slot" data-chart="${index}"></div>`;
+        }
+      }
+      return codeBlock(token);
     },
   },
 });
@@ -100,14 +118,29 @@ DOMPurify.addHook('afterSanitizeElements', (node) => {
 // Some models (e.g. gpt-oss) cite as 【https://…】; turn those into links.
 const BRACKET_CITE_RE = /【\s*(https?:\/\/[^\s】]+)\s*】/g;
 
-export function renderMarkdown(md: string): string {
+export interface RenderedMarkdown {
+  html: string;
+  charts: ChartSpec[];
+}
+
+export function renderMarkdown(md: string, opts: { streaming?: boolean } = {}): RenderedMarkdown {
   const math: string[] = [];
+  const charts: ChartSpec[] = [];
   md = md.replace(BRACKET_CITE_RE, (_, url) => ` [${siteName(url) || 'source'}](${url})`);
   const src = md.replace(MATH_RE, (_, d1, d2, inl) => {
     math.push(renderMath(d1 ?? d2 ?? inl, inl === undefined));
     return `\u0000MATH${math.length - 1}\u0000`;
   });
-  let html = marked.parse(src, { async: false }) as string;
+  chartSink = opts.streaming ? null : charts;
+  let html: string;
+  try {
+    html = marked.parse(src, { async: false }) as string;
+  } finally {
+    chartSink = null;
+  }
   html = html.replace(/\u0000MATH(\d+)\u0000/g, (_, i) => math[Number(i)]);
-  return DOMPurify.sanitize(html, { ADD_ATTR: ['target'], FORBID_TAGS: ['style', 'form', 'input'] });
+  return {
+    html: DOMPurify.sanitize(html, { ADD_ATTR: ['target'], FORBID_TAGS: ['style', 'form', 'input'] }),
+    charts,
+  };
 }

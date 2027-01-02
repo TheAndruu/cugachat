@@ -21,6 +21,10 @@ describe('speakable', () => {
     expect(speakable('Run:\n\n```sh\nrm x\n```')).toEqual(['Run:', 'Code omitted.']);
     expect(speakable('So \\(x = 2\\) and $$\\frac{a}{b}$$')).toEqual(['So x = 2 and (formula).']);
   });
+  it('omits chart blocks without saying "Code omitted"', () => {
+    const md = 'Here is the trend:\n\n```chart\n{"type":"bar","labels":["Q1"],"series":[{"values":[3]}]}\n```\n\nIt rises.';
+    expect(speakable(md)).toEqual(['Here is the trend:', 'It rises.']);
+  });
   it('reads tables by row', () => {
     expect(speakable('| A | B |\n|---|---|\n| 1 | **2** |')).toEqual(['A, B.', '1, 2.']);
   });

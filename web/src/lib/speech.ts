@@ -54,8 +54,11 @@ function sentence(s: string): string {
 function blocks(tokens: Token[]): string[] {
   return tokens.flatMap((t): string[] => {
     switch (t.type) {
-      case 'code':
+      case 'code': {
+        const code = t as Tokens.Code;
+        if ((code.lang || '').trim().split(/\s+/)[0] === 'chart') return [];
         return ['Code omitted.'];
+      }
       case 'list': {
         const list = t as Tokens.List;
         return list.items.flatMap((item, i) => {
