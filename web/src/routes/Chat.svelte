@@ -12,7 +12,7 @@
   import { link, router } from '../lib/router.svelte';
   import { deepestLeaf, defaultLeaf, pathTo, siblings } from '../lib/tree';
   import { canRecord } from '../lib/recorder';
-  import type { Attachment, ContextEstimate, Conversation, Folder, Message, ReasoningEffort, Summary, ToolStep } from '../lib/types';
+  import type { Attachment, ContextEstimate, Conversation, ForkLink, Folder, Message, ReasoningEffort, Summary, ToolStep } from '../lib/types';
 
   // With folderId and no id: the folder's page, a new chat that is saved in
   // the folder, with the folder's chats listed above the composer.
@@ -36,6 +36,8 @@
   // branch: the furthest-reaching one whose last message is on the path.
   let summaries = $state<Summary[]>([]);
   let summaryOpen = $state(false);
+  let forks = $state<ForkLink[]>([]);
+  let forkedFrom = $state<ForkLink | null>(null);
   const activeSummary = $derived.by(() => {
     let best: Summary | null = null;
     let bestAt = -1;
@@ -265,9 +267,14 @@
     if (!target || loading) return resume();
     const seq = localSeq;
     try {
-      const d = await api.get<{ conversation: Conversation; messages: Message[]; summaries: Summary[]; active_generations: string[] }>(
-        `/api/conversations/${target}`,
-      );
+      const d = await api.get<{
+        conversation: Conversation;
+        messages: Message[];
+        summaries: Summary[];
+        active_generations: string[];
+        forks: ForkLink[];
+        forked_from: ForkLink | null;
+      }>(`/api/conversations/${target}`);
       if (conv?.id !== target) return; // navigated away meanwhile
       if (localSeq !== seq) return resume(); // a send started meanwhile; this snapshot is older
       closeStreams();
@@ -279,6 +286,8 @@
       conv = d.conversation;
       messages = d.messages;
       summaries = d.summaries ?? [];
+      forks = d.forks ?? [];
+      forkedFrom = d.forked_from ?? null;
       leafId = leaf && msgById(leaf) ? deepestLeaf(messages, leaf) : d.conversation.current_leaf_id || defaultLeaf(messages);
       for (const g of d.active_generations) {
         const m = msgById(g);
@@ -370,6 +379,8 @@
       conv = null;
       messages = [];
       summaries = [];
+      forks = [];
+      forkedFrom = null;
       leafId = '';
       modelId = app.pickModel();
       effort = lastEffort();
@@ -377,13 +388,20 @@
     }
     loading = true;
     try {
-      const d = await api.get<{ conversation: Conversation; messages: Message[]; summaries: Summary[]; active_generations: string[] }>(
-        `/api/conversations/${target}`,
-      );
+      const d = await api.get<{
+        conversation: Conversation;
+        messages: Message[];
+        summaries: Summary[];
+        active_generations: string[];
+        forks: ForkLink[];
+        forked_from: ForkLink | null;
+      }>(`/api/conversations/${target}`);
       if (id !== target) return; // navigated away meanwhile
       conv = d.conversation;
       messages = d.messages;
       summaries = d.summaries ?? [];
+      forks = d.forks ?? [];
+      forkedFrom = d.forked_from ?? null;
       leafId = d.conversation.current_leaf_id || defaultLeaf(d.messages);
       modelId = app.pickModel(d.conversation.model_id);
       effort = d.conversation.reasoning_effort;
@@ -500,6 +518,13 @@
     }
   }
 
+  function openForkSource(e: MouseEvent) {
+    if (!forkedFrom || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+    e.preventDefault();
+    router.focusMessage = forkedFrom.message_id || null;
+    router.go('/c/' + forkedFrom.conversation_id);
+  }
+
   async function switchSibling(m: Message, dir: -1 | 1) {
     if (!conv) return;
     const sibs = siblings(messages, m);
@@ -595,11 +620,27 @@
       </div>
     {:else}
       <div class="mx-auto flex max-w-3xl flex-col gap-6 px-4 py-6">
+        {#if forkedFrom}
+          <div class="flex items-center gap-3 text-xs text-muted">
+            <span class="h-px flex-1 bg-line"></span>
+            <a
+              href={'/c/' + forkedFrom.conversation_id}
+              onclick={openForkSource}
+              class="flex min-w-0 items-center gap-1.5 hover:text-text"
+              title="Open the original chat at this reply"
+            >
+              <Icon name="fork" size={13} class="shrink-0" />
+              <span class="truncate">Forked from “<span class="underline">{forkedFrom.title || 'New chat'}</span>”</span>
+            </a>
+            <span class="h-px flex-1 bg-line"></span>
+          </div>
+        {/if}
         {#if loading && messages.length === 0}
           <p class="text-center text-sm text-muted">Loading…</p>
         {/if}
         {#each path as m (m.id)}
           {const sibs = $derived(siblings(messages, m))}
+          {const forksHere = $derived(forks.filter((f) => f.message_id === m.id))}
           <MessageView
             message={m}
             chatTitle={conv?.title ?? ''}
@@ -610,6 +651,7 @@
             onEdit={(text) => send(text, [], m.parent_id)}
             onRegenerate={() => regenerate(m)}
             onFork={() => fork(m)}
+            forks={forksHere}
           />
           {#if activeSummary && m.id === activeSummary.through_message_id && m.id !== path[path.length - 1]?.id}
             <button
@@ -630,6 +672,19 @@
   </div>
 
   {#if !notFound && !folderMissing}
+    {#if forkedFrom && !conv?.title}
+      <div class="mx-auto w-full max-w-3xl px-3 pt-2">
+        <a
+          href={'/c/' + forkedFrom.conversation_id}
+          onclick={openForkSource}
+          class="inline-flex max-w-full items-center gap-1.5 rounded-full bg-accent-soft px-2.5 py-1 text-xs font-medium text-accent hover:text-text"
+          title="Open the original chat at this reply"
+        >
+          <Icon name="fork" size={13} class="shrink-0" />
+          <span class="truncate">New fork branch from “{forkedFrom.title || 'New chat'}”</span>
+        </a>
+      </div>
+    {/if}
     <Composer
       bind:this={composer}
       {busy}

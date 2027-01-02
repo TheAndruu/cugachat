@@ -391,9 +391,15 @@ func TestForkConversation(t *testing.T) {
 	if fork.ID == convID || fork.Title != "" || fork.ModelID == nil || *fork.ModelID != modelID {
 		t.Fatalf("fork conversation: %+v", fork)
 	}
+	if fork.ForkedFromID == nil || *fork.ForkedFromID != convID ||
+		fork.ForkedFromMessageID == nil || *fork.ForkedFromMessageID != first.AssistantMessage.ID {
+		t.Fatalf("fork provenance: %+v", fork)
+	}
 	type detail struct {
 		Conversation store.Conversation `json:"conversation"`
 		Messages     []store.Message    `json:"messages"`
+		Forks        []store.ForkLink   `json:"forks"`
+		ForkedFrom   *store.ForkLink    `json:"forked_from"`
 	}
 	var fd detail
 	h.do(admin, "GET", "/api/conversations/"+fork.ID, nil, &fd)
@@ -407,12 +413,20 @@ func TestForkConversation(t *testing.T) {
 	if fd.Conversation.CurrentLeafID != fd.Messages[1].ID {
 		t.Fatalf("fork leaf = %s, want %s", fd.Conversation.CurrentLeafID, fd.Messages[1].ID)
 	}
+	if fd.ForkedFrom == nil || fd.ForkedFrom.ConversationID != convID ||
+		fd.ForkedFrom.MessageID != first.AssistantMessage.ID {
+		t.Fatalf("forked_from: %+v", fd.ForkedFrom)
+	}
 
-	// The original still has both turns.
+	// The original still has both turns and links to the fork.
 	var od detail
 	h.do(admin, "GET", "/api/conversations/"+convID, nil, &od)
 	if len(od.Messages) != 4 || od.Messages[3].ID != second.AssistantMessage.ID {
 		t.Fatalf("original messages: %+v", od.Messages)
+	}
+	if len(od.Forks) != 1 || od.Forks[0].ConversationID != fork.ID ||
+		od.Forks[0].MessageID != first.AssistantMessage.ID {
+		t.Fatalf("original forks: %+v", od.Forks)
 	}
 
 	// The first prompt in the fork gets a reply and a title, with the copied
@@ -456,6 +470,20 @@ func TestForkConversation(t *testing.T) {
 	h.do(admin, "GET", "/api/conversations/"+fork.ID, nil, &fd)
 	if len(fd.Messages) != 4 || fd.Messages[3].ID != third.AssistantMessage.ID {
 		t.Fatalf("fork changed by original: %+v", fd.Messages)
+	}
+
+	// Provenance links are hidden while either side is in the trash.
+	h.do(admin, "DELETE", "/api/conversations/"+convID, nil, nil)
+	var trashedSource detail
+	h.do(admin, "GET", "/api/conversations/"+fork.ID, nil, &trashedSource)
+	if trashedSource.ForkedFrom != nil {
+		t.Fatalf("fork still links to trashed source: %+v", trashedSource.ForkedFrom)
+	}
+	h.do(admin, "DELETE", "/api/conversations/"+fork.ID, nil, nil)
+	var trashedFork detail
+	h.do(admin, "GET", "/api/conversations/"+convID, nil, &trashedFork)
+	if len(trashedFork.Forks) != 0 {
+		t.Fatalf("original still links to trashed fork: %+v", trashedFork.Forks)
 	}
 }
 

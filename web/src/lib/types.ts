@@ -69,6 +69,17 @@ export interface Conversation {
   deleted_at?: number | null;
 }
 
+/**
+ * The other end of a fork link: the chat and its title. `message_id` is the
+ * forked reply — in this chat for `forks` ("forked to" links), and in
+ * `conversation_id` for `forked_from` ("forked from" link).
+ */
+export interface ForkLink {
+  conversation_id: string;
+  title: string;
+  message_id: string;
+}
+
 export interface Source {
   title: string;
   url: string;

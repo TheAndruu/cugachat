@@ -135,6 +135,11 @@ func TestForkSharesAttachmentFile(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(uploads, "1", "f.txt")); err != nil {
 		t.Fatalf("shared file removed with original: %v", err)
 	}
+	// Deleting the source also clears the fork's provenance link.
+	forked, err := s.GetConversation(ctx, u.ID, fork.ID)
+	if err != nil || forked.ForkedFromID != nil || forked.ForkedFromMessageID != nil {
+		t.Fatalf("fork provenance after deleting source: %+v, %v", forked, err)
+	}
 	if _, err := s.DeleteConversationsPermanently(ctx, uploads, u.ID, []string{fork.ID}); err != nil {
 		t.Fatal(err)
 	}

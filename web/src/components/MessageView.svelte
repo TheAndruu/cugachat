@@ -3,8 +3,9 @@
   import Icon from './Icon.svelte';
   import Markdown from './Markdown.svelte';
   import PrintView from './PrintView.svelte';
-  import type { Message } from '../lib/types';
+  import type { ForkLink, Message } from '../lib/types';
   import { app } from '../lib/app.svelte';
+  import { router } from '../lib/router.svelte';
   import { speaker } from '../lib/speaker.svelte';
   import { speakable } from '../lib/speech';
   import { splitThink } from '../lib/tree';
@@ -20,6 +21,7 @@
     onEdit,
     onRegenerate,
     onFork,
+    forks = [],
   }: {
     message: Message;
     chatTitle: string;
@@ -30,6 +32,7 @@
     onEdit: (text: string) => void;
     onRegenerate: () => void;
     onFork: () => void;
+    forks?: ForkLink[];
   } = $props();
 
   let editing = $state(false);
@@ -91,6 +94,14 @@
       disarmFork();
       onFork();
     }
+  }
+  function openFork(e: MouseEvent, f: ForkLink) {
+    if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+    e.preventDefault();
+    // Only an untitled fork is waiting for its first prompt; older forks are
+    // just being opened to read.
+    if (!f.title) router.focusComposer = f.conversation_id;
+    router.go('/c/' + f.conversation_id);
   }
   const reading = $derived(speaker.activeId === message.id);
   // Some replies have nothing to say, e.g. only an image or emoji. Not worked
@@ -296,6 +307,19 @@
         {#if message.model_name}
           <span class="ml-1 truncate text-xs opacity-0 transition-opacity group-hover:opacity-100">{message.model_name.split('/').pop()}</span>
         {/if}
+      </div>
+    {/if}
+    {#if forks.length}
+      <div class="mt-1 flex flex-wrap items-center gap-1.5 text-xs text-muted">
+        <Icon name="fork" size={13} class="shrink-0" />
+        {#each forks as f (f.conversation_id)}
+          <a
+            href={'/c/' + f.conversation_id}
+            onclick={(e) => openFork(e, f)}
+            class="rounded-full bg-surface-2 px-2 py-0.5 hover:text-text"
+            title="Open this forked chat"
+          >Forked to “{f.title || 'New chat'}”</a>
+        {/each}
       </div>
     {/if}
   </div>

@@ -140,6 +140,7 @@ func (s *Server) ownConversation(w http.ResponseWriter, r *http.Request) (*store
 }
 
 func (s *Server) getConversation(w http.ResponseWriter, r *http.Request) {
+	u := auth.UserFrom(r.Context())
 	c, ok := s.ownConversation(w, r)
 	if !ok {
 		return
@@ -161,7 +162,29 @@ func (s *Server) getConversation(w http.ResponseWriter, r *http.Request) {
 		s.internalError(w, r, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"conversation": c, "messages": msgs, "summaries": sums, "active_generations": active})
+	forks, err := s.Store.ListForks(r.Context(), u.ID, c.ID)
+	if err != nil {
+		s.internalError(w, r, err)
+		return
+	}
+	resp := map[string]any{"conversation": c, "messages": msgs, "summaries": sums, "active_generations": active, "forks": forks}
+	if c.ForkedFromID != nil {
+		src, err := s.Store.GetConversation(r.Context(), u.ID, *c.ForkedFromID)
+		if err != nil && !errors.Is(err, store.ErrNotFound) {
+			s.internalError(w, r, err)
+			return
+		}
+		// Hide the banner while the source is in the trash (the link would
+		// open a read-only chat with no restore control).
+		if err == nil && src.DeletedAt == nil {
+			mid := ""
+			if c.ForkedFromMessageID != nil {
+				mid = *c.ForkedFromMessageID
+			}
+			resp["forked_from"] = store.ForkLink{ConversationID: src.ID, Title: src.Title, MessageID: mid}
+		}
+	}
+	writeJSON(w, http.StatusOK, resp)
 }
 
 func (s *Server) updateConversation(w http.ResponseWriter, r *http.Request) {
