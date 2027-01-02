@@ -416,6 +416,100 @@ func (s *Store) CreateRegeneration(ctx context.Context, convID, userMsgID, provi
 	return s.GetMessage(ctx, id)
 }
 
+// ForkConversation creates a separate conversation containing the branch
+// from the root through messageID, with fresh message ids and parent links.
+// The fork starts untitled so its first new prompt gets a title. Attachment
+// rows are copied, sharing the same upload files.
+func (s *Store) ForkConversation(ctx context.Context, userID int64, sourceID, messageID string) (*Conversation, error) {
+	newConvID := NewID()
+	t := now()
+	err := s.tx(ctx, func(tx *sql.Tx) error {
+		src, err := scanConv(tx.QueryRowContext(ctx, `SELECT `+convCols+` FROM conversations WHERE id = ? AND user_id = ?`, sourceID, userID))
+		if err != nil {
+			return err
+		}
+		rows, err := tx.QueryContext(ctx, `SELECT `+msgCols+` FROM messages WHERE conversation_id = ? ORDER BY created_at, rowid`, sourceID)
+		if err != nil {
+			return err
+		}
+		var all []*Message
+		for rows.Next() {
+			m, err := scanMsg(rows)
+			if err != nil {
+				rows.Close()
+				return err
+			}
+			all = append(all, m)
+		}
+		rows.Close()
+		if err := rows.Err(); err != nil {
+			return err
+		}
+		path := PathTo(all, messageID)
+		if len(path) == 0 {
+			return ErrNotFound
+		}
+
+		arows, err := tx.QueryContext(ctx, `SELECT `+attCols+` FROM attachments
+			WHERE message_id IN (SELECT id FROM messages WHERE conversation_id = ?) ORDER BY created_at`, sourceID)
+		if err != nil {
+			return err
+		}
+		atts := map[string][]*Attachment{}
+		for arows.Next() {
+			a, err := scanAtt(arows)
+			if err != nil {
+				arows.Close()
+				return err
+			}
+			atts[a.MessageID] = append(atts[a.MessageID], a)
+		}
+		arows.Close()
+		if err := arows.Err(); err != nil {
+			return err
+		}
+
+		if _, err := tx.ExecContext(ctx, `INSERT INTO conversations (id, user_id, folder_id, model_id, system_prompt, pinned, reasoning_effort, created_at, updated_at)
+			VALUES (?, ?, ?, ?, ?, 0, ?, ?, ?)`, newConvID, userID, src.FolderID, src.ModelID, src.SystemPrompt, src.ReasoningEffort, t, t); err != nil {
+			return err
+		}
+		newIDs := map[string]string{}
+		var leafID string
+		for _, m := range path {
+			mid := NewID()
+			newIDs[m.ID] = mid
+			var parentID *string
+			if m.ParentID != nil {
+				if pid, ok := newIDs[*m.ParentID]; ok {
+					parentID = &pid
+				}
+			}
+			steps, _ := json.Marshal(m.ToolSteps)
+			if _, err := tx.ExecContext(ctx, `INSERT INTO messages
+				(id, conversation_id, parent_id, role, content, reasoning, tool_steps, status, error, provider, model_name, web_search, created_at)
+				VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+				mid, newConvID, parentID, m.Role, m.Content, m.Reasoning, string(steps), m.Status, m.Error, m.Provider, m.ModelName, boolInt(m.WebSearch), m.CreatedAt); err != nil {
+				return err
+			}
+			for _, a := range atts[m.ID] {
+				if _, err := tx.ExecContext(ctx, `INSERT INTO attachments
+					(id, user_id, message_id, kind, filename, mime, size, path, extracted_text, created_at)
+					VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+					NewID(), userID, mid, a.Kind, a.Filename, a.Mime, a.Size, a.Path, a.ExtractedText, a.CreatedAt); err != nil {
+					return err
+				}
+			}
+			leafID = mid
+		}
+		_, err = tx.ExecContext(ctx, `UPDATE conversations SET current_leaf_id = ? WHERE id = ?`, leafID, newConvID)
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	return s.GetConversation(ctx, userID, newConvID)
+}
+
 func (s *Store) SetCurrentLeaf(ctx context.Context, userID int64, convID, leafID string) error {
 	res, err := s.DB.ExecContext(ctx, `UPDATE conversations SET current_leaf_id = ? WHERE id = ? AND user_id = ?
 		AND EXISTS (SELECT 1 FROM messages WHERE id = ? AND conversation_id = ?)`, leafID, convID, userID, leafID, convID)

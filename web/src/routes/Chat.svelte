@@ -362,6 +362,10 @@
   async function load(target?: string) {
     closeStreams();
     notFound = false;
+    // Consume it up front so a failed or superseded navigation can't leave
+    // it set for an unrelated chat.
+    const focusComposer = router.focusComposer === target && !!target;
+    router.focusComposer = null;
     if (!target) {
       conv = null;
       messages = [];
@@ -396,6 +400,7 @@
       await tick();
       if (router.focusMessage) focusMessage(router.focusMessage);
       else scrollToBottom(true);
+      if (focusComposer) composer?.focus();
     } catch (e) {
       if (e instanceof ApiError && e.status === 404) notFound = true;
       else app.error(e);
@@ -478,6 +483,18 @@
       leafId = r.assistant_message.id;
       scrollToBottom(true);
       attach(r.assistant_message.id);
+    } catch (e) {
+      app.error(e);
+    }
+  }
+
+  async function fork(m: Message) {
+    if (!conv) return;
+    try {
+      const c = await api.post<Conversation>(`/api/conversations/${conv.id}/messages/${m.id}/fork`);
+      app.upsertConversation(c);
+      router.focusComposer = c.id;
+      router.go('/c/' + c.id);
     } catch (e) {
       app.error(e);
     }
@@ -592,6 +609,7 @@
             onSwitch={(dir) => switchSibling(m, dir)}
             onEdit={(text) => send(text, [], m.parent_id)}
             onRegenerate={() => regenerate(m)}
+            onFork={() => fork(m)}
           />
           {#if activeSummary && m.id === activeSummary.through_message_id && m.id !== path[path.length - 1]?.id}
             <button

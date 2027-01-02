@@ -82,6 +82,7 @@ func (s *Server) Handler() http.Handler {
 	u("POST /api/trash/empty", s.emptyTrash)
 	u("POST /api/conversations/{id}/messages", s.sendMessage)
 	u("POST /api/conversations/{id}/messages/{mid}/regenerate", s.regenerate)
+	u("POST /api/conversations/{id}/messages/{mid}/fork", s.forkConversation)
 	u("PUT /api/conversations/{id}/leaf", s.setLeaf)
 	u("GET /api/context", s.contextEstimate)
 	u("GET /api/generations/{id}/stream", s.streamGeneration)

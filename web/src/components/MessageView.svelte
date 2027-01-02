@@ -19,6 +19,7 @@
     onSwitch,
     onEdit,
     onRegenerate,
+    onFork,
   }: {
     message: Message;
     chatTitle: string;
@@ -28,6 +29,7 @@
     onSwitch: (dir: -1 | 1) => void;
     onEdit: (text: string) => void;
     onRegenerate: () => void;
+    onFork: () => void;
   } = $props();
 
   let editing = $state(false);
@@ -75,6 +77,21 @@
       onRegenerate();
     }
   }
+  let forkArmed = $state(false);
+  let forkTimer: ReturnType<typeof setTimeout> | undefined;
+  function disarmFork() {
+    clearTimeout(forkTimer);
+    forkArmed = false;
+  }
+  function tapFork() {
+    if (!forkArmed) {
+      forkArmed = true;
+      forkTimer = setTimeout(disarmFork, 2000);
+    } else {
+      disarmFork();
+      onFork();
+    }
+  }
   const reading = $derived(speaker.activeId === message.id);
   // Some replies have nothing to say, e.g. only an image or emoji. Not worked
   // out while streaming, when the text changes constantly.
@@ -86,6 +103,7 @@
   // Leaving the chat, or switching to another version of the reply.
   onDestroy(() => {
     clearTimeout(armTimer);
+    clearTimeout(forkTimer);
     if (reading) speaker.stop();
   });
 </script>
@@ -246,6 +264,19 @@
         </button>
         <span class="sr-only" role="status">{armed ? 'Tap again to regenerate' : ''}</span>
         {@render switcher()}
+        <button
+          class="icon-btn relative size-8 {forkArmed ? 'text-accent!' : ''}"
+          onclick={tapFork}
+          aria-label={forkArmed ? 'Tap again to fork this chat' : 'Fork this chat from here'}
+          title={forkArmed ? 'Tap again to fork this chat' : 'Fork this chat from here'}
+        >
+          <Icon name="fork" size={20} />
+          <!-- Taps left -->
+          <span class="absolute right-0 bottom-0 flex size-3.5 items-center justify-center rounded-full bg-bg text-[10px] leading-none font-semibold" aria-hidden="true">
+            {forkArmed ? 1 : 2}
+          </span>
+        </button>
+        <span class="sr-only" role="status">{forkArmed ? 'Tap again to fork this chat' : ''}</span>
         {#if parts.content}
           <button class="icon-btn size-8" onclick={() => (printing = true)} aria-label="Print or save reply" title="Print or save">
             <Icon name="printer" size={20} />

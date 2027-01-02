@@ -45,6 +45,8 @@ type fakeProvider struct {
 	// toolHungry keeps calling web_search until told tool_choice "none";
 	// with ignoreToolChoice it never stops.
 	toolHungry, ignoreToolChoice bool
+	// titleGate, if set, holds title requests until closed (tests).
+	titleGate <-chan struct{}
 }
 
 func (f *fakeProvider) Info() provider.Info {
@@ -68,6 +70,7 @@ func (f *fakeProvider) ListModels(context.Context, string) ([]store.SyncedModel,
 func (f *fakeProvider) ChatStream(ctx context.Context, key string, req provider.ChatRequest, onDelta func(provider.Delta)) (*provider.Result, error) {
 	f.mu.Lock()
 	f.requests = append(f.requests, req)
+	titleGate := f.titleGate
 	f.mu.Unlock()
 	if key != "test-key-1234" {
 		return nil, &provider.APIError{Status: 401, Message: "bad key"}
@@ -93,6 +96,13 @@ func (f *fakeProvider) ChatStream(ctx context.Context, key string, req provider.
 			Usage: &provider.Usage{PromptTokens: 50, CompletionTokens: 10}}, nil
 	}
 	if req.MaxTokens > 0 { // title request
+		if titleGate != nil {
+			select {
+			case <-titleGate:
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			}
+		}
 		return &provider.Result{Content: "Pelican Facts"}, nil
 	}
 	if f.toolHungry && len(req.Tools) > 0 && (req.ToolChoice != "none" || f.ignoreToolChoice) {
@@ -353,6 +363,210 @@ func TestChatFlow(t *testing.T) {
 	h.do(admin, "GET", "/api/search?q=hello", nil, &hits)
 	if len(hits) != 1 || hits[0].ConversationID != convID {
 		t.Fatalf("search: %+v", hits)
+	}
+}
+
+func TestForkConversation(t *testing.T) {
+	h := newHarness(t)
+	admin, modelID := h.setupAdmin()
+	convID := h.newChat(admin)
+	sendTurn := func(cid string, parent *string, text string) sendResp {
+		t.Helper()
+		var sent sendResp
+		if code := h.do(admin, "POST", "/api/conversations/"+cid+"/messages",
+			map[string]any{"content": text, "parent_id": parent, "model_id": modelID}, &sent); code != 201 {
+			t.Fatalf("send %q: %d", text, code)
+		}
+		h.stream(admin, sent.AssistantMessage.ID, "")
+		return sent
+	}
+	first := sendTurn(convID, nil, "first question")
+	second := sendTurn(convID, &first.AssistantMessage.ID, "second question")
+
+	// Forking at the first reply keeps only the history up to that point.
+	var fork store.Conversation
+	if code := h.do(admin, "POST", "/api/conversations/"+convID+"/messages/"+first.AssistantMessage.ID+"/fork", nil, &fork); code != 201 {
+		t.Fatalf("fork: %d", code)
+	}
+	if fork.ID == convID || fork.Title != "" || fork.ModelID == nil || *fork.ModelID != modelID {
+		t.Fatalf("fork conversation: %+v", fork)
+	}
+	type detail struct {
+		Conversation store.Conversation `json:"conversation"`
+		Messages     []store.Message    `json:"messages"`
+	}
+	var fd detail
+	h.do(admin, "GET", "/api/conversations/"+fork.ID, nil, &fd)
+	if len(fd.Messages) != 2 || fd.Messages[0].Content != "first question" || fd.Messages[1].Content != "Hello world" {
+		t.Fatalf("forked messages: %+v", fd.Messages)
+	}
+	if fd.Messages[0].ID == first.UserMessage.ID || fd.Messages[1].ID == first.AssistantMessage.ID ||
+		fd.Messages[1].ParentID == nil || *fd.Messages[1].ParentID != fd.Messages[0].ID {
+		t.Fatalf("forked ids/parents: %+v", fd.Messages)
+	}
+	if fd.Conversation.CurrentLeafID != fd.Messages[1].ID {
+		t.Fatalf("fork leaf = %s, want %s", fd.Conversation.CurrentLeafID, fd.Messages[1].ID)
+	}
+
+	// The original still has both turns.
+	var od detail
+	h.do(admin, "GET", "/api/conversations/"+convID, nil, &od)
+	if len(od.Messages) != 4 || od.Messages[3].ID != second.AssistantMessage.ID {
+		t.Fatalf("original messages: %+v", od.Messages)
+	}
+
+	// The first prompt in the fork gets a reply and a title, with the copied
+	// history sent to the model.
+	forkLeaf := fd.Conversation.CurrentLeafID
+	third := sendTurn(fork.ID, &forkLeaf, "new direction")
+	h.fake.mu.Lock()
+	var forkReq *provider.ChatRequest
+	for i := range h.fake.requests {
+		r := &h.fake.requests[i]
+		if r.MaxTokens == 0 && len(r.Messages) > 0 {
+			if s, _ := r.Messages[len(r.Messages)-1].Content.(string); s == "new direction" {
+				forkReq = r
+			}
+		}
+	}
+	h.fake.mu.Unlock()
+	if forkReq == nil || len(forkReq.Messages) != 4 {
+		t.Fatalf("fork request: %+v", forkReq)
+	}
+	if s, _ := forkReq.Messages[1].Content.(string); s != "first question" {
+		t.Fatalf("fork history not sent: %q", s)
+	}
+	for i := 0; i < 100; i++ {
+		h.do(admin, "GET", "/api/conversations/"+fork.ID, nil, &fd)
+		if fd.Conversation.Title != "" {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if fd.Conversation.Title != "Pelican Facts" {
+		t.Fatalf("fork title = %q", fd.Conversation.Title)
+	}
+
+	// The original keeps going independently.
+	sendTurn(convID, &second.AssistantMessage.ID, "third question")
+	h.do(admin, "GET", "/api/conversations/"+convID, nil, &od)
+	if len(od.Messages) != 6 {
+		t.Fatalf("original after fork: %d messages", len(od.Messages))
+	}
+	h.do(admin, "GET", "/api/conversations/"+fork.ID, nil, &fd)
+	if len(fd.Messages) != 4 || fd.Messages[3].ID != third.AssistantMessage.ID {
+		t.Fatalf("fork changed by original: %+v", fd.Messages)
+	}
+}
+
+func TestTitleOnlyOnceWhileInFlight(t *testing.T) {
+	h := newHarness(t)
+	admin, modelID := h.setupAdmin()
+	gate := make(chan struct{})
+	var releaseOnce sync.Once
+	release := func() { releaseOnce.Do(func() { close(gate) }) }
+	defer release()
+	h.fake.mu.Lock()
+	h.fake.titleGate = gate
+	h.fake.mu.Unlock()
+
+	convID := h.newChat(admin)
+	send := func(parent *string, text string) sendResp {
+		t.Helper()
+		var sent sendResp
+		if code := h.do(admin, "POST", "/api/conversations/"+convID+"/messages",
+			map[string]any{"content": text, "parent_id": parent, "model_id": modelID}, &sent); code != 201 {
+			t.Fatalf("send %q: %d", text, code)
+		}
+		h.stream(admin, sent.AssistantMessage.ID, "")
+		return sent
+	}
+	countTitles := func() int {
+		h.fake.mu.Lock()
+		defer h.fake.mu.Unlock()
+		n := 0
+		for _, r := range h.fake.requests {
+			if r.MaxTokens > 0 {
+				n++
+			}
+		}
+		return n
+	}
+	first := send(nil, "first prompt")
+	deadline := time.Now().Add(2 * time.Second)
+	for countTitles() == 0 {
+		if time.Now().After(deadline) {
+			t.Fatal("title request never started")
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	// The reply finished while its title request is still held open.
+	// A second prompt must not start another title request.
+	send(&first.AssistantMessage.ID, "second prompt")
+	release()
+	for i := 0; i < 200; i++ {
+		var detail struct {
+			Conversation store.Conversation `json:"conversation"`
+		}
+		h.do(admin, "GET", "/api/conversations/"+convID, nil, &detail)
+		if detail.Conversation.Title != "" {
+			break
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	if n := countTitles(); n != 1 {
+		t.Fatalf("title requests = %d, want 1", n)
+	}
+}
+
+func TestForkConversationGuards(t *testing.T) {
+	h := newHarness(t)
+	admin, modelID := h.setupAdmin()
+	convID := h.newChat(admin)
+	var sent sendResp
+	if code := h.do(admin, "POST", "/api/conversations/"+convID+"/messages",
+		map[string]any{"content": "hello", "parent_id": nil, "model_id": modelID}, &sent); code != 201 {
+		t.Fatalf("send: %d", code)
+	}
+	h.stream(admin, sent.AssistantMessage.ID, "")
+
+	fork := func(c *http.Client, cid, mid string) int {
+		return h.do(c, "POST", "/api/conversations/"+cid+"/messages/"+mid+"/fork", nil, nil)
+	}
+	// Only assistant messages can be forked, and only from the same chat.
+	if code := fork(admin, convID, sent.UserMessage.ID); code != 404 {
+		t.Fatalf("fork from user message: %d", code)
+	}
+	if code := fork(admin, convID, "missing-message"); code != 404 {
+		t.Fatalf("fork missing message: %d", code)
+	}
+	conv2 := h.newChat(admin)
+	var sent2 sendResp
+	h.do(admin, "POST", "/api/conversations/"+conv2+"/messages",
+		map[string]any{"content": "other chat", "parent_id": nil, "model_id": modelID}, &sent2)
+	h.stream(admin, sent2.AssistantMessage.ID, "")
+	if code := fork(admin, convID, sent2.AssistantMessage.ID); code != 404 {
+		t.Fatalf("fork message from another chat: %d", code)
+	}
+	// Another user can't fork it.
+	kid := h.addUser(admin, "kid")
+	if code := fork(kid, convID, sent.AssistantMessage.ID); code != 404 {
+		t.Fatalf("cross-user fork: %d", code)
+	}
+	// A reply still streaming can't be forked yet.
+	var slow sendResp
+	if code := h.do(admin, "POST", "/api/conversations/"+convID+"/messages",
+		map[string]any{"content": "slow please", "parent_id": sent.AssistantMessage.ID, "model_id": modelID}, &slow); code != 201 {
+		t.Fatalf("slow send: %d", code)
+	}
+	defer h.do(admin, "POST", "/api/generations/"+slow.AssistantMessage.ID+"/stop", nil, nil)
+	if code := fork(admin, convID, slow.AssistantMessage.ID); code != 409 {
+		t.Fatalf("fork streaming reply: %d", code)
+	}
+	// A trashed source chat can't be forked until restored.
+	h.do(admin, "DELETE", "/api/conversations/"+conv2, nil, nil)
+	if code := fork(admin, conv2, sent2.AssistantMessage.ID); code != 400 {
+		t.Fatalf("fork trashed chat: %d", code)
 	}
 }
 

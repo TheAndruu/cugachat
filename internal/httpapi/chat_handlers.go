@@ -420,6 +420,39 @@ func (s *Server) regenerate(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusCreated, map[string]any{"assistant_message": asst})
 }
 
+// forkConversation copies the branch up to an assistant reply into a new,
+// independent chat. The new chat starts untitled with an empty composer.
+func (s *Server) forkConversation(w http.ResponseWriter, r *http.Request) {
+	u := auth.UserFrom(r.Context())
+	c, ok := s.ownConversation(w, r)
+	if !ok {
+		return
+	}
+	old, err := s.Store.GetMessage(r.Context(), r.PathValue("mid"))
+	if err != nil || old.ConversationID != c.ID || old.Role != "assistant" {
+		writeError(w, http.StatusNotFound, "message not found")
+		return
+	}
+	if c.DeletedAt != nil {
+		writeError(w, http.StatusBadRequest, "restore this chat from the trash first")
+		return
+	}
+	if old.Status == "streaming" {
+		writeError(w, http.StatusConflict, "wait for this reply to finish first")
+		return
+	}
+	fork, err := s.Store.ForkConversation(r.Context(), u.ID, c.ID, old.ID)
+	if errors.Is(err, store.ErrNotFound) {
+		writeError(w, http.StatusNotFound, "message not found")
+		return
+	}
+	if err != nil {
+		s.internalError(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusCreated, fork)
+}
+
 // setLeaf switches the visible branch: the given message becomes part of
 // the path, continuing down its most recent descendants.
 func (s *Server) setLeaf(w http.ResponseWriter, r *http.Request) {

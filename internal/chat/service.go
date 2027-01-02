@@ -48,6 +48,28 @@ type Service struct {
 	Log        *slog.Logger
 	// NewSearch builds the search backend from current settings (overridable in tests).
 	NewSearch func(st store.SystemSettings) search.Provider
+
+	titleMu sync.Mutex
+	titling map[string]bool // conversations with a title request in flight
+}
+
+func (s *Service) claimTitle(convID string) bool {
+	s.titleMu.Lock()
+	defer s.titleMu.Unlock()
+	if s.titling == nil {
+		s.titling = map[string]bool{}
+	}
+	if s.titling[convID] {
+		return false
+	}
+	s.titling[convID] = true
+	return true
+}
+
+func (s *Service) releaseTitle(convID string) {
+	s.titleMu.Lock()
+	delete(s.titling, convID)
+	s.titleMu.Unlock()
 }
 
 func (s *Service) search(st store.SystemSettings) search.Provider {
@@ -226,7 +248,10 @@ func (s *Service) generate(ctx context.Context, g *Generation, p StartParams, ts
 	history := path[:len(path)-1] // drop the placeholder
 	lastUser := history[len(history)-1]
 
-	if p.Conv.Title == "" && countUser(history) == 1 {
+	// A forked chat already has history but starts untitled, so its first new
+	// prompt also gets a title. Claim it so a quick follow-up doesn't start a
+	// second title request while the first is still running.
+	if p.Conv.Title == "" && s.claimTitle(p.Conv.ID) {
 		go s.makeTitle(p, lastUser, sys, g)
 	}
 
@@ -426,16 +451,6 @@ func (s *Service) recordUsage(userID int64, msgID *string, m *store.Model, kind 
 		PromptTokens: u.PromptTokens, CompletionTokens: u.CompletionTokens, CostCents: cost}); err != nil {
 		s.Log.Error("record usage", "err", err)
 	}
-}
-
-func countUser(msgs []*store.Message) int {
-	n := 0
-	for _, m := range msgs {
-		if m.Role == "user" {
-			n++
-		}
-	}
-	return n
 }
 
 func (s *Service) systemPrompt(p StartParams, sys store.SystemSettings, useTools bool, extra []string) string {
@@ -665,6 +680,15 @@ func pastedPages(pages []*fetch.Page, contextLen int) []string {
 // --- titles ---
 
 func (s *Service) makeTitle(p StartParams, first *store.Message, sys store.SystemSettings, g *Generation) {
+	defer s.releaseTitle(p.Conv.ID)
+	// The conversation may have been titled by the time this goroutine ran,
+	// e.g. a second prompt loaded the chat before the first title was saved.
+	cctx, cstop := context.WithTimeout(context.Background(), 5*time.Second)
+	c, err := s.Store.GetConversation(cctx, p.User.ID, p.Conv.ID)
+	cstop()
+	if err == nil && c.Title != "" {
+		return
+	}
 	model := p.Model
 	if sys.TitleModelID != 0 {
 		if m, err := s.Store.GetModel(context.Background(), sys.TitleModelID); err == nil && m.Usable(sys.ZDROnly) {
