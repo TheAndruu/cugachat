@@ -67,11 +67,11 @@
   });
 
   // The model gets the articles themselves through the links, or the summary
-  // if reading links is turned off.
+  // if reading links is turned off. The first line is left for the prompt.
   function ask(e: LiveEntry) {
     const links = e.links.slice(0, 5).map((l) => l.url);
     const details = app.config?.fetch_enabled ? links : [e.summary, '', ...links];
-    app.draft = `Tell me more about this story: ${e.title}\n\n${details.join('\n')}`;
+    app.draft = `\nContext: ${details.join('\n')}`;
     router.go('/');
   }
 

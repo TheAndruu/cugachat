@@ -380,7 +380,10 @@
   }
   export function setText(t: string) {
     text = t;
-    requestAnimationFrame(autosize);
+    requestAnimationFrame(() => {
+      autosize();
+      textarea?.setSelectionRange(0, 0);
+    });
   }
 </script>
 
