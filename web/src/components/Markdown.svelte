@@ -1,5 +1,6 @@
 <script lang="ts">
-  import { tick } from 'svelte';
+  import { mount, tick, unmount } from 'svelte';
+  import ChartBlock from './ChartBlock.svelte';
   import {
     hasMath,
     highlightElement,
@@ -14,10 +15,11 @@
   let { text, streaming = false }: { text: string; streaming?: boolean } = $props();
   let el: HTMLDivElement | undefined = $state();
   let katexReady = $state(isKatexLoaded());
-  const html = $derived.by(() => {
+  const rendered = $derived.by(() => {
     void katexReady; // re-render once KaTeX arrives
-    return renderMarkdown(text);
+    return renderMarkdown(text, { streaming });
   });
+  const html = $derived(rendered.html);
 
   $effect(() => {
     if (!katexReady && hasMath(text)) loadKatex().then(() => (katexReady = true));
@@ -32,6 +34,22 @@
     const run = () => blocks.forEach((b) => b.dataset.highlighted || highlightElement(b));
     if (isHighlighterLoaded()) tick().then(run);
     else loadHighlighter().then(run);
+  });
+
+  // Mount a ChartBlock into each chart placeholder once the reply is complete.
+  $effect(() => {
+    void html;
+    if (streaming || !el) return;
+    const slots = el.querySelectorAll<HTMLElement>('.chart-slot');
+    if (slots.length === 0) return;
+    const mounted: ReturnType<typeof mount>[] = [];
+    for (const slot of slots) {
+      const spec = rendered.charts[Number(slot.dataset.chart)];
+      if (spec) mounted.push(mount(ChartBlock, { target: slot, props: { spec } }));
+    }
+    return () => {
+      for (const component of mounted) void unmount(component);
+    };
   });
 
   // Fade a table's edges while there is more of it to scroll to that side.

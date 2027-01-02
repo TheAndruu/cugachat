@@ -35,6 +35,7 @@ const (
 const (
 	lastToolRoundNote = "[Tool limit reached: no more searches or page reads are available. Write your final answer to the user now, using the results you already have.]"
 	toolLimitNote     = "\n\n*Stopped: the model kept searching past the limit without writing an answer. Try Regenerate.*"
+	chartGuide        = " When a chart makes numbers clearer, include a fenced code block tagged chart with JSON: {\"type\":\"bar|line|area|pie|doughnut|scatter\",\"title\":\"...\",\"labels\":[...],\"series\":[{\"name\":\"...\",\"values\":[...]}]}. Pie/doughnut use \"values\" instead of series; scatter uses series with \"points\":[[x,y]]. Example:\n```chart\n{\"type\":\"bar\",\"labels\":[\"Q1\",\"Q2\"],\"series\":[{\"values\":[12,15]}]}\n```"
 )
 
 type Service struct {
@@ -441,6 +442,7 @@ func (s *Service) systemPrompt(p StartParams, sys store.SystemSettings, useTools
 	var b strings.Builder
 	fmt.Fprintf(&b, "You are a helpful assistant. Today is %s. Format replies with Markdown where it helps readability.",
 		time.Now().Format("Monday, January 2, 2006"))
+	b.WriteString(chartGuide)
 	if useTools {
 		b.WriteString(" You can search the web and read web pages with the provided tools. Use them when the question needs current or specific information you don't reliably know. Cite sources as Markdown links.")
 		n := toolRounds(sys)

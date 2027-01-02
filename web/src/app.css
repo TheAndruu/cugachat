@@ -30,6 +30,14 @@
   --hl-number: #b5541c;
   --hl-title: #2563c9;
   --hl-type: #a8641f;
+  --chart-1: #a8641f;
+  --chart-2: #2563c9;
+  --chart-3: #2f7d4f;
+  --chart-4: #7c3aed;
+  --chart-5: #b42318;
+  --chart-6: #0f766e;
+  --chart-7: #c2410c;
+  --chart-8: #be185d;
 }
 .dark {
   --bg: #1a1816;
@@ -53,6 +61,14 @@
   --hl-number: #f0a875;
   --hl-title: #8ab4f8;
   --hl-type: #e8b36a;
+  --chart-1: #e0954b;
+  --chart-2: #8ab4f8;
+  --chart-3: #6fcf97;
+  --chart-4: #c4a1ff;
+  --chart-5: #f97066;
+  --chart-6: #5eead4;
+  --chart-7: #fdba74;
+  --chart-8: #f9a8d4;
 }
 /* Before JS picks a theme, follow the OS. */
 @media (prefers-color-scheme: dark) {
@@ -319,6 +335,34 @@ body {
   overflow-x: auto;
   overflow-y: hidden;
 }
+.prose .chart-card {
+  margin: 0.75em 0;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface);
+  padding: 0.9em 0.9em 0.55em;
+}
+.prose .chart-card figcaption {
+  margin-bottom: 0.55em;
+  font-weight: 600;
+  line-height: 1.35;
+}
+.prose .chart-canvas {
+  position: relative;
+  height: clamp(13rem, 42vw, 19rem);
+}
+.prose .chart-card details {
+  margin-top: 0.35em;
+  font-size: 0.82em;
+  color: var(--muted);
+}
+.prose .chart-card summary {
+  cursor: pointer;
+  padding: 0.25em 0;
+}
+.prose .chart-card details .table-scroll {
+  margin: 0.35em 0 0.25em;
+}
 
 /* highlight.js tokens mapped to theme-aware colors */
 .hljs-comment,
@@ -421,7 +465,7 @@ body {
   .paper .prose :is(h1, h2, h3, h4, .codebar) {
     break-after: avoid;
   }
-  .paper .prose :is(tr, img, .katex-display) {
+  .paper .prose :is(tr, img, .katex-display, .chart-card) {
     break-inside: avoid;
   }
 }
