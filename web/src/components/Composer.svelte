@@ -394,9 +394,9 @@
         {#each pending as p (p.key)}
           <div class="relative shrink-0">
             {#if p.preview}
-              <img src={p.preview} alt={p.name} class="size-16 rounded-lg border border-line object-cover" class:opacity-50={p.uploading} />
+              <img src={p.preview} alt={p.name} class={['size-16 rounded-lg border border-line object-cover', p.uploading && 'opacity-50']} />
             {:else}
-              <div class="flex h-16 w-36 items-center gap-2 rounded-lg border border-line bg-surface-2 px-2 text-xs" class:opacity-50={p.uploading}>
+              <div class={['flex h-16 w-36 items-center gap-2 rounded-lg border border-line bg-surface-2 px-2 text-xs', p.uploading && 'opacity-50']}>
                 <Icon name="file" size={18} class="shrink-0 text-muted" />
                 <span class="line-clamp-2 break-all">{p.name}</span>
               </div>

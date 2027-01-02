@@ -1,16 +1,12 @@
 <script lang="ts">
   import type { Snippet } from 'svelte';
   import Icon from './Icon.svelte';
+  import { portal } from '../lib/attachments';
 
   // A bottom sheet on phones, a centered dialog on larger screens.
   let { open = $bindable(false), title = '', children }: { open: boolean; title?: string; children: Snippet } = $props();
   // Render at the end of <body>: a parent with backdrop-filter or transform
   // would otherwise trap position: fixed.
-  // (e.g. one with backdrop-filter) would otherwise trap position: fixed.
-  function portal(node: HTMLElement) {
-    document.body.appendChild(node);
-    return { destroy: () => node.remove() };
-  }
 
   function onKey(e: KeyboardEvent) {
     if (e.key === 'Escape') open = false;
@@ -20,7 +16,7 @@
 <svelte:window onkeydown={open ? onKey : undefined} />
 
 {#if open}
-  <div use:portal class="fixed inset-0 z-50 flex items-end justify-center sm:items-center" role="presentation">
+  <div {@attach portal} class="fixed inset-0 z-50 flex items-end justify-center sm:items-center" role="presentation">
     <button class="absolute inset-0 bg-black/40" aria-label="Close" onclick={() => (open = false)}></button>
     <div
       class="relative flex max-h-[85dvh] w-full flex-col overflow-hidden rounded-t-2xl border border-line bg-surface shadow-xl sm:max-w-md sm:rounded-2xl"

@@ -6,6 +6,7 @@
   import Sheet from '../components/Sheet.svelte';
   import { api } from '../lib/api';
   import { app } from '../lib/app.svelte';
+  import { nearEnd } from '../lib/attachments';
   import { router } from '../lib/router.svelte';
   import type { LiveEntry, LiveFeed } from '../lib/types';
   import { errorText, soon } from '../lib/util';
@@ -43,13 +44,6 @@
     } finally {
       loadingMore = false;
     }
-  }
-
-  /** Svelte action: load the next page once the end of the list is near. */
-  function nearEnd(node: HTMLElement) {
-    const o = new IntersectionObserver((e) => e.some((x) => x.isIntersecting) && loadMore());
-    o.observe(node);
-    return { destroy: () => o.disconnect() };
   }
 
   async function showNew() {
@@ -156,7 +150,7 @@
              key makes a new one after each page, in case it's still in view. -->
         <div class="relative">
           {#key feed.entries.length}
-            <div use:nearEnd class="pointer-events-none absolute bottom-0 h-[1000px] w-px"></div>
+            <div {@attach nearEnd(loadMore)} class="pointer-events-none absolute bottom-0 h-[1000px] w-px"></div>
           {/key}
           <div class="py-2 text-center text-sm text-muted">
             {#if moreFailed}<button class="btn-outline" onclick={loadMore}>Load more</button>{:else}Loading…{/if}

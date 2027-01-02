@@ -1,6 +1,9 @@
 // @vitest-environment jsdom
-import { describe, expect, it } from 'vitest';
+import { flushSync, mount, unmount } from 'svelte';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import Markdown from '../components/Markdown.svelte';
 import { renderMarkdown } from './markdown';
+import { markdownProps } from './test-fixtures/markdownProps.svelte';
 
 const chart = (value: number) =>
   '```chart\n' + JSON.stringify({ type: 'bar', labels: ['A'], series: [{ values: [value] }] }) + '\n```';
@@ -30,5 +33,40 @@ describe('renderMarkdown charts', () => {
     expect(many.charts).toHaveLength(4);
     expect(many.html.match(/class="chart-slot"/g)).toHaveLength(4);
     expect(many.html.match(/class="language-chart"/g)).toHaveLength(2);
+  });
+});
+
+
+describe('Markdown streaming class', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    document.body.innerHTML = '';
+  });
+
+  it('toggles blink-cursor through the class attribute', () => {
+    vi.stubGlobal(
+      'ResizeObserver',
+      class {
+        observe() {}
+        unobserve() {}
+        disconnect() {}
+      },
+    );
+    const target = document.createElement('div');
+    document.body.appendChild(target);
+    const props = markdownProps(true);
+    const app = mount(Markdown, { target, props });
+    const hasBlink = () => target.querySelector('.prose')?.classList.contains('blink-cursor') ?? false;
+
+    flushSync();
+    expect(hasBlink()).toBe(true);
+    props.streaming = false;
+    flushSync();
+    expect(hasBlink()).toBe(false);
+    props.streaming = true;
+    flushSync();
+    expect(hasBlink()).toBe(true);
+
+    unmount(app);
   });
 });

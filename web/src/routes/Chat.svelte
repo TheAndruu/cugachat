@@ -501,7 +501,7 @@
   <!-- Under the model name on a phone, a pill beside it on a wide screen. -->
   <a
     href={'/folders/' + f.id}
-    use:link
+    {@attach link}
     class="-mt-1.5 inline-flex min-w-0 max-w-[60vw] items-center gap-1 rounded-full px-2 py-0.5 text-xs font-medium text-accent hover:bg-accent-soft
       wide:ml-1 wide:mt-0 wide:max-w-xs wide:bg-accent-soft wide:px-2.5 wide:py-1 wide:hover:text-text"
     title="In folder {f.name}: open the folder"
@@ -546,12 +546,12 @@
     {#if notFound}
       <div class="flex h-full flex-col items-center justify-center gap-3 p-6 text-center">
         <p class="text-muted">This chat doesn't exist or was deleted.</p>
-        <a href="/" use:link class="btn-outline">Start a new chat</a>
+        <a href="/" {@attach link} class="btn-outline">Start a new chat</a>
       </div>
     {:else if folderMissing}
       <div class="flex h-full flex-col items-center justify-center gap-3 p-6 text-center">
         <p class="text-muted">This folder doesn't exist or was deleted.</p>
-        <a href="/folders" use:link class="btn-outline">All folders</a>
+        <a href="/folders" {@attach link} class="btn-outline">All folders</a>
       </div>
     {:else if !id && folder && messages.length === 0}
       <FolderChats {folder} />
@@ -565,7 +565,7 @@
           {#if app.isAdmin}
             <p class="max-w-sm text-sm text-muted">
               No models are enabled yet. Add a provider and pick models in
-              <a href="/admin/models" use:link class="text-accent underline">Admin → Models</a>.
+              <a href="/admin/models" {@attach link} class="text-accent underline">Admin → Models</a>.
             </p>
           {:else}
             <p class="max-w-sm text-sm text-muted">No models are available yet. Ask your admin to enable some.</p>
@@ -582,7 +582,7 @@
           <p class="text-center text-sm text-muted">Loading…</p>
         {/if}
         {#each path as m (m.id)}
-          {@const sibs = siblings(messages, m)}
+          {const sibs = $derived(siblings(messages, m))}
           <MessageView
             message={m}
             chatTitle={conv?.title ?? ''}

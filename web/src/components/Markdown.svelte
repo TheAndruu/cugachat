@@ -94,6 +94,6 @@
 </script>
 
 <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
-<div bind:this={el} class="prose" class:blink-cursor={streaming} onclick={onClick} onscrollcapture={onScroll}>
+<div bind:this={el} class={['prose', streaming && 'blink-cursor']} onclick={onClick} onscrollcapture={onScroll}>
   {@html html}
 </div>

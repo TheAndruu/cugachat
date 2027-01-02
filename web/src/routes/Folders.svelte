@@ -36,9 +36,9 @@
   {:else}
     <ul class="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
       {#each app.folders as f (f.id)}
-        {@const s = stats.get(f.id)}
+        {const s = $derived(stats.get(f.id))}
         <li class="group relative rounded-xl border border-line bg-surface hover:border-accent/50 hover:bg-surface-2">
-          <a href={'/folders/' + f.id} use:link class="flex items-center gap-3 p-4 pr-12">
+          <a href={'/folders/' + f.id} {@attach link} class="flex items-center gap-3 p-4 pr-12">
             <span class="flex size-10 shrink-0 items-center justify-center rounded-lg bg-accent-soft text-accent">
               <Icon name="folder" size={20} />
             </span>

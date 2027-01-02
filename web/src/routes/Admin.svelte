@@ -26,7 +26,7 @@
     {#each tabs as [k, label]}
       <a
         href={'/admin/' + k}
-        use:link
+        {@attach link}
         class="shrink-0 border-b-2 px-3 py-2 text-sm {tab === k ? 'border-accent font-medium text-text' : 'border-transparent text-muted hover:text-text'}"
         >{label}</a
       >
