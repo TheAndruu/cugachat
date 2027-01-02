@@ -88,6 +88,66 @@ func TestBranchingTree(t *testing.T) {
 	}
 }
 
+func TestForkSharesAttachmentFile(t *testing.T) {
+	ctx := context.Background()
+	s := newTestStore(t)
+	u := mustUser(t, s, "a")
+	uploads := t.TempDir()
+	c, err := s.CreateConversation(ctx, u.ID, nil, nil, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	userMsg, asst, err := s.CreateTurn(ctx, NewTurn{ConversationID: c.ID, UserID: u.ID, Content: "see file"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	finish(t, s, asst.ID, "read it")
+	if err := os.MkdirAll(filepath.Join(uploads, "1"), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(uploads, "1", "f.txt"), []byte("x"), 0o640); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.CreateAttachment(ctx, &Attachment{ID: "att1", UserID: u.ID, Kind: "file", Filename: "f.txt", Mime: "text/plain", Path: "1/f.txt"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.DB.Exec(`UPDATE attachments SET message_id = ? WHERE id = 'att1'`, userMsg.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.ForkConversation(ctx, u.ID, c.ID, "missing-message"); err != ErrNotFound {
+		t.Fatalf("fork missing message: want ErrNotFound, got %v", err)
+	}
+	fork, err := s.ForkConversation(ctx, u.ID, c.ID, asst.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	msgs, err := s.ListMessages(ctx, fork.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(msgs) != 2 || len(msgs[0].Attachments) != 1 || msgs[0].Attachments[0].ID == "att1" {
+		t.Fatalf("forked attachments: %+v", msgs)
+	}
+	// Deleting the original leaves the shared file for the fork.
+	if _, err := s.DeleteConversationsPermanently(ctx, uploads, u.ID, []string{c.ID}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(uploads, "1", "f.txt")); err != nil {
+		t.Fatalf("shared file removed with original: %v", err)
+	}
+	// Deleting the source also clears the fork's provenance link.
+	forked, err := s.GetConversation(ctx, u.ID, fork.ID)
+	if err != nil || forked.ForkedFromID != nil || forked.ForkedFromMessageID != nil {
+		t.Fatalf("fork provenance after deleting source: %+v, %v", forked, err)
+	}
+	if _, err := s.DeleteConversationsPermanently(ctx, uploads, u.ID, []string{fork.ID}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(uploads, "1", "f.txt")); !os.IsNotExist(err) {
+		t.Fatal("attachment file should be deleted with the last reference")
+	}
+}
+
 func TestSearchScopedToUser(t *testing.T) {
 	ctx := context.Background()
 	s := newTestStore(t)

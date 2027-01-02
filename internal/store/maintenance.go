@@ -130,6 +130,12 @@ func (s *Store) DeleteConversationsPermanently(ctx context.Context, uploadsDir s
 		if c, _ := res.RowsAffected(); c > 0 {
 			n++
 			for _, p := range paths {
+				// Forked chats share upload files with the original, so only
+				// remove a file once no attachment row points at it.
+				var refs int
+				if err := s.DB.QueryRowContext(ctx, `SELECT COUNT(*) FROM attachments WHERE path = ?`, p).Scan(&refs); err != nil || refs > 0 {
+					continue
+				}
 				removeUpload(uploadsDir, p)
 			}
 		}

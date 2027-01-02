@@ -36,6 +36,8 @@ class Router {
   route = $state<Route>(parse(location.pathname));
   /** A message to scroll to after navigating (from search results). */
   focusMessage = $state<string | null>(null);
+  /** Conversation whose composer to focus after navigating (e.g. right after forking). */
+  focusComposer = $state<string | null>(null);
 
   constructor() {
     window.addEventListener('popstate', () => {
