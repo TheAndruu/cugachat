@@ -144,7 +144,7 @@
 
 <Sheet bind:open={manageOpen} title={selected ? `@${selected.username}` : ''}>
   {#if selected}
-    {@const self = selected.id === app.user?.id}
+    {const self = $derived(selected.id === app.user?.id)}
     <div class="flex flex-col gap-3">
       <div>
         <label class="label" for="ed">Display name</label>

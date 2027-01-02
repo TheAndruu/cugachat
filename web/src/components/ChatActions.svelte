@@ -93,7 +93,7 @@
         {#if app.folders.length === 0}
           <p class="px-3 py-2 text-sm text-muted">
             No folders yet. Create one on the
-            <a href="/folders" use:link onclick={() => ((open = false), (app.sidebarOpen = false))} class="text-accent underline">Folders</a> page.
+            <a href="/folders" {@attach link} onclick={() => ((open = false), (app.sidebarOpen = false))} class="text-accent underline">Folders</a> page.
           </p>
         {/if}
       </div>

@@ -2,6 +2,7 @@
   import { onMount } from 'svelte';
   import Icon from './Icon.svelte';
   import Markdown from './Markdown.svelte';
+  import { portal } from '../lib/attachments';
   import { isInstalledApp } from '../lib/recorder';
   import { fileName, isIOS, saveText } from '../lib/util';
 
@@ -14,12 +15,6 @@
   // iPhone, 2026-12-19.
   const canPrint = !(isIOS() && isInstalledApp());
   let closeBtn: HTMLButtonElement | undefined = $state();
-
-  // Render at the end of <body>, outside #app, which is hidden when printing.
-  function portal(node: HTMLElement) {
-    document.body.appendChild(node);
-    return { destroy: () => node.remove() };
-  }
 
   onMount(() => {
     // Browsers suggest the page title as the PDF's file name.
@@ -39,7 +34,7 @@
 
 <svelte:window onkeydown={(e) => e.key === 'Escape' && onClose()} />
 
-<div use:portal class="print-view fixed inset-0 z-50 flex flex-col bg-bg" role="dialog" aria-modal="true" aria-label="Print or save reply">
+<div {@attach portal} class="print-view fixed inset-0 z-50 flex flex-col bg-bg" role="dialog" aria-modal="true" aria-label="Print or save reply">
   <div class="print-bar safe-top shrink-0 border-b border-line">
     <div class="flex items-center gap-2 px-3 py-2">
       <button bind:this={closeBtn} class="header-btn" onclick={onClose} aria-label="Close" title="Close"><Icon name="x" size={22} /></button>

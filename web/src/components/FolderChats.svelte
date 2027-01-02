@@ -17,7 +17,7 @@
 </script>
 
 <div class="mx-auto flex max-w-3xl flex-col px-4 py-6">
-  <a href="/folders" use:link class="inline-flex items-center gap-1 self-start text-sm text-muted hover:text-text">
+  <a href="/folders" {@attach link} class="inline-flex items-center gap-1 self-start text-sm text-muted hover:text-text">
     <Icon name="left" size={16} /> Folders
   </a>
   <div class="mt-3 flex items-center gap-3">
@@ -36,7 +36,7 @@
     <ul class="mt-5 divide-y divide-line rounded-xl border border-line bg-surface">
       {#each chats as c (c.id)}
         <li class="group flex items-center hover:bg-surface-2">
-          <a href={'/c/' + c.id} use:link class="flex min-w-0 flex-1 items-center gap-2 py-3 pl-4 pr-1">
+          <a href={'/c/' + c.id} {@attach link} class="flex min-w-0 flex-1 items-center gap-2 py-3 pl-4 pr-1">
             {#if c.pinned}<Icon name="pin" size={14} class="shrink-0 text-muted" />{/if}
             <span class="min-w-0 flex-1 truncate text-sm font-medium">{c.title || 'New chat'}</span>
             <span class="shrink-0 text-xs text-muted">{relativeDate(c.updated_at)}</span>

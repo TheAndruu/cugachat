@@ -53,8 +53,8 @@ class Router {
 
 export const router = new Router();
 
-/** Svelte action: turn same-origin <a href> clicks into client-side navigation. */
-export function link(node: HTMLAnchorElement) {
+/** Svelte attachment: turn same-origin <a href> clicks into client-side navigation. */
+export function link(node: HTMLElement) {
   const onClick = (e: MouseEvent) => {
     if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
     const href = node.getAttribute('href');
@@ -63,5 +63,5 @@ export function link(node: HTMLAnchorElement) {
     router.go(href);
   };
   node.addEventListener('click', onClick);
-  return { destroy: () => node.removeEventListener('click', onClick) };
+  return () => node.removeEventListener('click', onClick);
 }

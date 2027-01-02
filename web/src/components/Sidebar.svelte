@@ -66,9 +66,9 @@
 </script>
 
 {#snippet convRow(c: Conversation)}
-  {@const folderName = c.folder_id !== null ? folderNames.get(c.folder_id) : undefined}
+  {const folderName = $derived(c.folder_id !== null ? folderNames.get(c.folder_id) : undefined)}
   <div class="group relative flex items-center rounded-lg {activeId === c.id ? 'bg-surface-3' : 'hover:bg-surface-2'}">
-    <a href={'/c/' + c.id} use:link onclick={close} class="min-w-0 flex-1 py-2 pl-3 pr-1">
+    <a href={'/c/' + c.id} {@attach link} onclick={close} class="min-w-0 flex-1 py-2 pl-3 pr-1">
       <span class="block truncate text-sm">{c.title || 'New chat'}</span>
       {#if folderName}
         <span class="mt-0.5 flex items-center gap-1 text-xs text-muted">
@@ -89,7 +89,7 @@
 
 <nav class="safe-top flex h-full flex-col bg-surface-2/60">
   <div class="flex items-center gap-2 p-3 pb-2">
-    <a href="/" use:link onclick={close} class="btn-primary flex-1">
+    <a href="/" {@attach link} onclick={close} class="btn-primary flex-1">
       <Icon name="plus" size={18} /> New chat
     </a>
   </div>
@@ -119,7 +119,7 @@
           {#if app.config?.live_enabled}
             <a
               href="/live"
-              use:link
+              {@attach link}
               onclick={close}
               class="mt-1 flex items-center gap-3 rounded-lg px-3 py-2 text-sm {onLive ? 'bg-surface-3' : 'hover:bg-surface-2'}"
             >
@@ -129,7 +129,7 @@
           {/if}
           <a
             href="/folders"
-            use:link
+            {@attach link}
             onclick={close}
             class="mt-1 flex items-center gap-3 rounded-lg px-3 py-2 text-sm {onFolders ? 'bg-surface-3' : 'hover:bg-surface-2'}"
           >
@@ -162,16 +162,16 @@
            fixed strip of the screen (most of it, on a phone on its side). -->
       <div class="safe-bottom mt-auto border-t border-line pt-2">
         {#if app.isAdmin}
-          <a href="/admin" use:link onclick={close} class="flex items-center gap-3 rounded-lg px-3 py-2 text-sm hover:bg-surface-2">
+          <a href="/admin" {@attach link} onclick={close} class="flex items-center gap-3 rounded-lg px-3 py-2 text-sm hover:bg-surface-2">
             <Icon name="shield" size={18} class="text-muted" /> Admin
           </a>
         {/if}
-        <a href="/settings" use:link onclick={close} class="flex items-center gap-3 rounded-lg px-3 py-2 text-sm hover:bg-surface-2">
+        <a href="/settings" {@attach link} onclick={close} class="flex items-center gap-3 rounded-lg px-3 py-2 text-sm hover:bg-surface-2">
           <Icon name="settings" size={18} class="text-muted" />
           <span class="flex-1">Settings</span>
           <span class="truncate text-xs text-muted">{app.user?.display_name || app.user?.username}</span>
         </a>
-        <a href="/trash" use:link onclick={close} class="flex items-center gap-3 rounded-lg px-3 py-2 text-sm hover:bg-surface-2">
+        <a href="/trash" {@attach link} onclick={close} class="flex items-center gap-3 rounded-lg px-3 py-2 text-sm hover:bg-surface-2">
           <Icon name="trash" size={18} class="text-muted" /> Trash
         </a>
       </div>

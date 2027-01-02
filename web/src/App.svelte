@@ -64,7 +64,7 @@
       {:else}
         <div class="flex h-full flex-col items-center justify-center gap-3 text-muted">
           <p>Page not found</p>
-          <a href="/" use:link class="btn-outline">Go home</a>
+          <a href="/" {@attach link} class="btn-outline">Go home</a>
         </div>
       {/if}
     </main>
