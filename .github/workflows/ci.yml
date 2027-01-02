@@ -147,7 +147,7 @@ jobs:
             echo "::notice::Major version bump, left for review: $majors"
             exit 0
           fi
-          gh pr merge --squash "$PR_URL"
+          gh pr merge --squash --delete-branch "$PR_URL"
         env:
           DEPS: ${{ steps.meta.outputs.updated-dependencies-json }}
           PR_URL: ${{ github.event.pull_request.html_url }}
